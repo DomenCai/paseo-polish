@@ -1133,7 +1133,7 @@ export class ReplicaManager {
   /**
    * 按 messageId + 段全文精确匹配回复段：
    * - 被工具隔开的同 messageId 回复段各自独立，只有宿主 item.text === 段全文时才返回 matched；
-   * - 副本有该 messageId 但当前没有任何段与 item.text 一致时返回 mismatch（通知上层触发重算并撤回容器头登记）。
+   * - 副本有该 messageId 但当前没有任何段与 item.text 一致时返回 mismatch（上层只据此请求整代重算，不直接撤回容器头；本代已登记的头代内保持不变）。
    */
   lookupAssistantMessage(messageId: string | undefined, text: string): AssistantLookupResult {
     if (this.disposed || !messageId) return { status: "unmatched" };

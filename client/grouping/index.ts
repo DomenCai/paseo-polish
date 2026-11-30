@@ -15,7 +15,6 @@ import {
 import { clearGroupingMemory } from "./expansion";
 import { isAgentMessagePrompt } from "./model";
 import { ReplicaManager, setActiveReplicaManager } from "./replica";
-import { textFingerprint } from "./summary";
 import type { ItemRole } from "./types";
 
 const RECOMPUTE_THROTTLE_MS = 80;
@@ -104,57 +103,53 @@ export function installGrouping(client: PluginClientContext): () => void {
   let installed = false;
   let generation: "a" | "b" = "a";
   let recomputeTimer: ReturnType<typeof setTimeout> | null = null;
-  let pendingStructuralRecompute = false;
   let manager: ReplicaManager | null = null;
   let rendererCleanups: Array<() => void> = [];
   let transformerCleanups: Array<() => void> = [];
-  // 跨代去重：同一个可疑 item 对象（以及在无外部结构变化期间的同一可疑签名）只触发一次整代重建，杜绝循环重算。
-  let recomputeTriggeredItems = new WeakSet<object>();
-  const suspiciousRecomputeSignatures = new Set<string>();
 
   const ensureRecomputeTimer = () => {
     if (!installed || recomputeTimer !== null) return;
     recomputeTimer = setTimeout(() => {
       recomputeTimer = null;
-      const clearSuspicious = pendingStructuralRecompute;
-      pendingStructuralRecompute = false;
-      registerTransformers(clearSuspicious);
+      registerTransformers();
     }, RECOMPUTE_THROTTLE_MS);
   };
 
-  const scheduleStructuralRecompute = () => {
-    if (!installed) return;
-    pendingStructuralRecompute = true;
-    ensureRecomputeTimer();
-  };
-
-  const triggerSuspiciousRecompute = (item: object, signature: string) => {
-    if (!installed) return;
-    if (recomputeTriggeredItems.has(item) || suspiciousRecomputeSignatures.has(signature)) return;
-    recomputeTriggeredItems.add(item);
-    suspiciousRecomputeSignatures.add(signature);
-    ensureRecomputeTimer();
-  };
-
-  const registerTransformers = (clearSuspicious = false) => {
+  const registerTransformers = () => {
     const prefs = getPreferences();
     const currentManager = manager;
     if (!installed || !currentManager) return;
-
-    if (clearSuspicious) {
-      suspiciousRecomputeSignatures.clear();
-    }
 
     currentManager.beginFullRecomputePass();
 
     // 裁定 3 + 裁定 4（不做单个撤回，可疑就整代重建）：
     // - 本代容器头登记集合代内只增不减，仅在新一代开始时清空重建；
     // - 成员只有所属容器在本代 displayedContainers 中时才返回 []，否则返回 undefined 保留原生；
-    // - 出现可疑失效信号时，只安排一次节流整代重建（按 WeakSet + 签名去重），不删除当前代内的任何已登记头。
+    // - 可疑事件的去重不看文本、不按 item 对象（宿主每次重投影都会 cloneAndFreeze 出新对象，回调也拿不到行身份），
+    //   而是看“是否处于本代首轮回放”：新 transformer 的宿主缓存是空的，首次投影会同步把当前全部行从头过一遍，
+    //   这一遍与再重算一次的结果完全相同，其中的可疑事件不再请求重算；首轮同步回放结束后到达的才是新的宿主更新，
+    //   任何可疑事件都会在一个节流周期内触发整代重算。
     const displayedContainers = new Set<string>();
     const displayedToolHeads = new Map<string, string>();
     const displayedAssistantMessageIds = new Set<string>();
     const displayedReasoningTexts = new Set<string>();
+
+    let replaying = true;
+    let replayEndScheduled = false;
+
+    // 每个 transform 回调入口调用：首次调用时安排微任务结束本代首轮回放。
+    const markTransformEntered = () => {
+      if (replayEndScheduled) return;
+      replayEndScheduled = true;
+      void Promise.resolve().then(() => {
+        replaying = false;
+      });
+    };
+
+    const triggerSuspiciousRecompute = () => {
+      if (replaying) return;
+      ensureRecomputeTimer();
+    };
 
     const renderNonHeadRole = (role: ItemRole): PluginTimelineTransformResult | undefined => {
       if (role.kind === "hidden") {
@@ -175,6 +170,7 @@ export function installGrouping(client: PluginClientContext): () => void {
         id: `polish-grouping-tool-${suffix}`,
         query: { itemType: "tool_call" },
         transform({ item }) {
+          markTransformEntered();
           if (isAgentMessagePrompt(item)) return undefined;
           const role = currentManager.lookupToolCall(item);
           if (role) {
@@ -182,20 +178,20 @@ export function installGrouping(client: PluginClientContext): () => void {
               const token = containerToken(role.agentId, role.key);
               const prevToken = displayedToolHeads.get(item.callId);
               if (prevToken !== undefined && prevToken !== token) {
-                triggerSuspiciousRecompute(item, `t:${item.callId}:${token}`);
+                triggerSuspiciousRecompute();
               }
               displayedToolHeads.set(item.callId, token);
               displayedContainers.add(token);
               return roleToResult(role);
             }
             if (displayedToolHeads.has(item.callId)) {
-              triggerSuspiciousRecompute(item, `t:${item.callId}:${role.kind}`);
+              triggerSuspiciousRecompute();
             }
             return renderNonHeadRole(role);
           }
 
           if (displayedToolHeads.has(item.callId)) {
-            triggerSuspiciousRecompute(item, `t:${item.callId}:fallback`);
+            triggerSuspiciousRecompute();
           }
 
           // 仅对未建副本的 tool_call 输出降级插件行，供 renderer 拿到 agentId 初始化副本。
@@ -239,13 +235,11 @@ export function installGrouping(client: PluginClientContext): () => void {
         id: `polish-grouping-reasoning-${suffix}`,
         query: { itemType: "reasoning" },
         transform({ item, phase }) {
+          markTransformEntered();
           // 裁定 1：流式思考交回 Paseo 原生；仅当文本与本代某个已登记思考头完全相等（ready→loading）时触发整代重建。
           if (phase === "streaming") {
             if (displayedReasoningTexts.has(item.text)) {
-              triggerSuspiciousRecompute(
-                item,
-                `r:s:${textFingerprint(item.text)}:${item.text.length}`,
-              );
+              triggerSuspiciousRecompute();
             }
             return undefined;
           }
@@ -255,10 +249,7 @@ export function installGrouping(client: PluginClientContext): () => void {
           if (!role) {
             // 可疑事件 1：完成态思考未精确命中，且本代已登记过至少一个思考类容器头。
             if (displayedReasoningTexts.size > 0) {
-              triggerSuspiciousRecompute(
-                item,
-                `r:c:${textFingerprint(item.text)}:${item.text.length}`,
-              );
+              triggerSuspiciousRecompute();
             }
             return undefined;
           }
@@ -279,12 +270,10 @@ export function installGrouping(client: PluginClientContext): () => void {
           id: `polish-grouping-assistant-${suffix}`,
           query: { itemType: "assistant_message" },
           transform({ item, phase }) {
+            markTransformEntered();
             if (phase === "streaming" || !item.messageId) {
               if (item.messageId && displayedAssistantMessageIds.has(item.messageId)) {
-                triggerSuspiciousRecompute(
-                  item,
-                  `a:s:${item.messageId}:${textFingerprint(item.text)}:${item.text.length}`,
-                );
+                triggerSuspiciousRecompute();
               }
               return undefined;
             }
@@ -299,10 +288,7 @@ export function installGrouping(client: PluginClientContext): () => void {
             }
             // 可疑事件 2：完成态回复未精确命中，且本代已登记过同 messageId 的容器头。
             if (displayedAssistantMessageIds.has(item.messageId)) {
-              triggerSuspiciousRecompute(
-                item,
-                `a:c:${item.messageId}:${textFingerprint(item.text)}:${item.text.length}`,
-              );
+              triggerSuspiciousRecompute();
             }
             return undefined;
           },
@@ -318,10 +304,7 @@ export function installGrouping(client: PluginClientContext): () => void {
   const mount = () => {
     if (installed) return;
     installed = true;
-    recomputeTriggeredItems = new WeakSet();
-    suspiciousRecomputeSignatures.clear();
-    pendingStructuralRecompute = false;
-    manager = new ReplicaManager(client, scheduleStructuralRecompute);
+    manager = new ReplicaManager(client, ensureRecomputeTimer);
     setActiveReplicaManager(manager);
 
     rendererCleanups = [
@@ -351,13 +334,12 @@ export function installGrouping(client: PluginClientContext): () => void {
       }),
     ];
 
-    registerTransformers(true);
+    registerTransformers();
   };
 
   const unmount = () => {
     if (!installed) return;
     installed = false;
-    pendingStructuralRecompute = false;
     if (recomputeTimer !== null) {
       clearTimeout(recomputeTimer);
       recomputeTimer = null;
@@ -369,8 +351,6 @@ export function installGrouping(client: PluginClientContext): () => void {
     manager?.disposeAll();
     manager = null;
     setActiveReplicaManager(null);
-    recomputeTriggeredItems = new WeakSet();
-    suspiciousRecomputeSignatures.clear();
   };
 
   const syncWithPreferences = () => {
@@ -401,14 +381,13 @@ export function installGrouping(client: PluginClientContext): () => void {
         surfaceFailures: next.surfaceFailures,
       });
       if (next.turnFold !== prev.turnFold) {
-        pendingStructuralRecompute = false;
         if (recomputeTimer !== null) {
           clearTimeout(recomputeTimer);
           recomputeTimer = null;
         }
-        registerTransformers(true);
+        registerTransformers();
       } else {
-        scheduleStructuralRecompute();
+        ensureRecomputeTimer();
       }
     }
   });
