@@ -9,7 +9,6 @@ import {
   textFingerprint,
 } from "./summary";
 import type {
-  BelowRowKind,
   CompiledGroupingModel,
   FailedToolRow,
   FoldedTurn,
@@ -18,7 +17,6 @@ import type {
   IntermediateAssistantPart,
   ItemRole,
   ReasoningRoleEntry,
-  SpacingMeta,
   ThinkingGroup,
   TimelineEntry,
   WorkGroup,
@@ -101,7 +99,6 @@ function splitTurns(entries: readonly TimelineEntry[]): TurnBucket[] {
  * 组键永远取组内第一个成员的稳定标识，绝不随后续新成员加入而变化：
  * - 首成员是 tool_call -> g:<callId>
  * - 首成员是 reasoning -> gt:<firstSeq>
- * 保证 thinking=grouped 下先点开纯思考组、后续追加工具调用后组键不变、不会自动收起。
  */
 function stableWorkGroupKey(members: readonly WorkMember[], firstSeq: number): string {
   const first = members[0];
@@ -157,9 +154,6 @@ function buildWorkGroup(
     summaryText: formatWorkSummary(counts),
     failedCount: counts.failedCount,
     reasoningOnly: !hasTool,
-    hasVisibleBelow: false,
-    belowKind: null,
-    belowInSameTurn: false,
   };
 }
 
@@ -215,9 +209,6 @@ function segmentRange(
       combinedText: texts.join("\n\n"),
       streaming,
       durationMs: getObservedReasoningDurationMs(agentId, key),
-      hasVisibleBelow: false,
-      belowKind: null,
-      belowInSameTurn: false,
     };
     parts.push(group);
     partEntries.push([...thoughtBuffer]);
@@ -238,9 +229,6 @@ function segmentRange(
           turnKey,
           call: item,
           timestampMs: entry.timestampMs,
-          hasVisibleBelow: false,
-          belowKind: null,
-          belowInSameTurn: false,
         };
         parts.push(failedRow);
         partEntries.push([entry]);
@@ -337,14 +325,6 @@ function isTurnStillActive(turn: TurnBucket, isLastTurn: boolean, isAgentRunning
 
 // --- 结构共享等价判断（让未变化的历史行在流式更新时复用旧对象、0 次重渲染）---
 
-function sameSpacing(a: SpacingMeta, b: SpacingMeta): boolean {
-  return (
-    a.hasVisibleBelow === b.hasVisibleBelow &&
-    a.belowKind === b.belowKind &&
-    a.belowInSameTurn === b.belowInSameTurn
-  );
-}
-
 function sameWorkMember(a: WorkMember, b: WorkMember): boolean {
   if (a.kind !== b.kind || a.key !== b.key) return false;
   if (a.kind === "tool_call" && b.kind === "tool_call") {
@@ -364,7 +344,6 @@ function sameWorkGroup(a: WorkGroup, b: WorkGroup): boolean {
     a.summaryText !== b.summaryText ||
     a.failedCount !== b.failedCount ||
     a.reasoningOnly !== b.reasoningOnly ||
-    !sameSpacing(a, b) ||
     a.members.length !== b.members.length
   ) {
     return false;
@@ -380,13 +359,12 @@ function sameThinkingGroup(a: ThinkingGroup, b: ThinkingGroup): boolean {
     a.key === b.key &&
     a.combinedText === b.combinedText &&
     a.streaming === b.streaming &&
-    a.durationMs === b.durationMs &&
-    sameSpacing(a, b)
+    a.durationMs === b.durationMs
   );
 }
 
 function sameFailedToolRow(a: FailedToolRow, b: FailedToolRow): boolean {
-  return a.key === b.key && a.call === b.call && sameSpacing(a, b);
+  return a.key === b.key && a.call === b.call;
 }
 
 function sameFoldedTurnPart(a: FoldedTurnPart, b: FoldedTurnPart): boolean {
@@ -403,7 +381,6 @@ function sameFoldedTurn(a: FoldedTurn, b: FoldedTurn): boolean {
     a.key !== b.key ||
     a.summaryText !== b.summaryText ||
     a.failedCount !== b.failedCount ||
-    !sameSpacing(a, b) ||
     a.parts.length !== b.parts.length
   ) {
     return false;
@@ -412,12 +389,6 @@ function sameFoldedTurn(a: FoldedTurn, b: FoldedTurn): boolean {
     if (!sameFoldedTurnPart(a.parts[i]!, b.parts[i]!)) return false;
   }
   return true;
-}
-
-interface VisibleSlot {
-  kind: Exclude<BelowRowKind, null>;
-  turnKey: string;
-  target?: SpacingMeta;
 }
 
 /**
@@ -439,11 +410,16 @@ export function compileGroupingModel(input: {
 
   const roleByCallId = new Map<string, ItemRole>();
   const roleByMessageId = new Map<string, ItemRole>();
-  const assistantRolesByFingerprint = new Map<string, ItemRole[]>();
   const reasoningRoles: ReasoningRoleEntry[] = [];
   const reasoningByFingerprint = new Map<string, ReasoningRoleEntry[]>();
   const signatureTokens: string[] = [];
-  const visibleSlots: VisibleSlot[] = [];
+
+  // 仅允许时间线最末尾且仍在流式的 reasoning 参与流式前缀匹配。
+  const trailingEntry = entries[entries.length - 1];
+  const trailingStreamingReasoning =
+    trailingEntry && trailingEntry.item.type === "reasoning" && Boolean(trailingEntry.streaming)
+      ? trailingEntry
+      : null;
 
   const registerRole = (entry: TimelineEntry, role: ItemRole) => {
     const item = entry.item;
@@ -456,6 +432,7 @@ export function compileGroupingModel(input: {
         text: item.text,
         fingerprint,
         streaming: Boolean(entry.streaming),
+        isTrailingStreaming: entry === trailingStreamingReasoning,
         role,
       };
       reasoningRoles.push(record);
@@ -463,17 +440,10 @@ export function compileGroupingModel(input: {
       if (list) list.push(record);
       else reasoningByFingerprint.set(fingerprint, [record]);
       signatureTokens.push(`r:${entry.seqStart}=${role.kind}:${"key" in role ? role.key : ""}`);
-    } else if (item.type === "assistant_message") {
-      if (item.messageId) {
-        roleByMessageId.set(item.messageId, role);
-        signatureTokens.push(`m:${item.messageId}=${role.kind}:${"key" in role ? role.key : ""}`);
-      } else {
-        const fingerprint = textFingerprint(item.text);
-        const list = assistantRolesByFingerprint.get(fingerprint);
-        if (list) list.push(role);
-        else assistantRolesByFingerprint.set(fingerprint, [role]);
-        signatureTokens.push(`a:${entry.seqStart}=${role.kind}:${"key" in role ? role.key : ""}`);
-      }
+    } else if (item.type === "assistant_message" && item.messageId) {
+      // assistant_message 仅在具备精确 messageId 时登记角色；无 messageId 一律保持原生。
+      roleByMessageId.set(item.messageId, role);
+      signatureTokens.push(`m:${item.messageId}=${role.kind}:${"key" in role ? role.key : ""}`);
     }
   };
 
@@ -486,6 +456,7 @@ export function compileGroupingModel(input: {
     const lastReply = findLastAssistantRange(turn.entries);
 
     // Codex 模式：已完成轮次把最后一条回复之前的非空白工作过程与中间回复折叠成唯一摘要行。
+    // 无 messageId 的中间回复保持原生，不能充当 turn_head 也不能被隐藏。
     const canFoldTurn = prefs.turnFold === "codex" && !activeTurn && lastReply !== null && lastReply.start > 0;
     const foldableEntries: IndexedEntry[] = [];
     if (canFoldTurn) {
@@ -495,9 +466,8 @@ export function compileGroupingModel(input: {
         if (item.type === "tool_call" && !isAgentMessagePrompt(item)) {
           foldableEntries.push(candidate);
         } else if (item.type === "reasoning" && item.text.trim()) {
-          // 跳过空白思考，绝不把 turn_head 挂在会被 transformer 直接删除的空白项上。
           foldableEntries.push(candidate);
-        } else if (item.type === "assistant_message") {
+        } else if (item.type === "assistant_message" && item.messageId) {
           foldableEntries.push(candidate);
         }
       }
@@ -513,9 +483,6 @@ export function compileGroupingModel(input: {
         summaryText,
         failedCount,
         parts: segmented.parts,
-        hasVisibleBelow: false,
-        belowKind: null,
-        belowInSameTurn: false,
       };
       turnsByKey.set(foldedTurn.key, foldedTurn);
 
@@ -534,7 +501,6 @@ export function compileGroupingModel(input: {
           if (!emittedTurnHead) {
             emittedTurnHead = true;
             registerRole(entry, { kind: "turn_head", agentId, key: foldedTurn.key });
-            visibleSlots.push({ kind: "work", turnKey: turn.turnKey, target: foldedTurn });
           } else {
             registerRole(entry, { kind: "hidden", agentId });
           }
@@ -548,19 +514,14 @@ export function compileGroupingModel(input: {
 
         if (item.type === "assistant_message") {
           registerRole(entry, { kind: "passthrough", agentId });
-          visibleSlots.push({ kind: "assistant", turnKey: turn.turnKey });
-        } else if (item.type === "user_message" || isAgentMessagePrompt(item)) {
-          visibleSlots.push({ kind: "user", turnKey: turn.turnKey });
-        } else {
-          visibleSlots.push({ kind: "other", turnKey: turn.turnKey });
         }
       }
       continue;
     }
 
-    // 非 Codex 折叠（Claude 模式 / 进行中轮次 / 无前置工作过程的轮次）
+    // 非 Codex 折叠（Claude 模式 / 进行中轮次 / 无前置可折叠项）
     const segmented = segmentRange(agentId, turn.turnKey, turn.entries, prefs);
-    const headRoleByEntry = new Map<TimelineEntry, { role: ItemRole; target?: SpacingMeta }>();
+    const headRoleByEntry = new Map<TimelineEntry, ItemRole>();
     const hiddenEntries = new Set<TimelineEntry>();
 
     for (let p = 0; p < segmented.parts.length; p += 1) {
@@ -576,22 +537,13 @@ export function compileGroupingModel(input: {
       const firstEntry = partEntryList[0]!;
       if (part.kind === "work_group") {
         groupsByKey.set(part.key, part);
-        headRoleByEntry.set(firstEntry, {
-          role: { kind: "group_head", agentId, key: part.key },
-          target: part,
-        });
+        headRoleByEntry.set(firstEntry, { kind: "group_head", agentId, key: part.key });
       } else if (part.kind === "thinking") {
         thinkingByKey.set(part.key, part);
-        headRoleByEntry.set(firstEntry, {
-          role: { kind: "thinking_head", agentId, key: part.key },
-          target: part,
-        });
+        headRoleByEntry.set(firstEntry, { kind: "thinking_head", agentId, key: part.key });
       } else if (part.kind === "failed_tool") {
         failedByKey.set(part.key, part);
-        headRoleByEntry.set(firstEntry, {
-          role: { kind: "failed_call", agentId, key: part.key },
-          target: part,
-        });
+        headRoleByEntry.set(firstEntry, { kind: "failed_call", agentId, key: part.key });
       }
       for (let k = 1; k < partEntryList.length; k += 1) {
         hiddenEntries.add(partEntryList[k]!);
@@ -599,44 +551,18 @@ export function compileGroupingModel(input: {
     }
 
     for (const { entry } of turn.entries) {
-      const head = headRoleByEntry.get(entry);
-      if (head) {
-        registerRole(entry, head.role);
-        visibleSlots.push({ kind: "work", turnKey: turn.turnKey, target: head.target });
+      const headRole = headRoleByEntry.get(entry);
+      if (headRole) {
+        registerRole(entry, headRole);
         continue;
       }
       if (hiddenEntries.has(entry)) {
         registerRole(entry, { kind: "hidden", agentId });
         continue;
       }
-      const item = entry.item;
-      if (item.type === "reasoning" && !item.text.trim()) {
+      if (entry.item.type === "reasoning" && !entry.item.text.trim()) {
         registerRole(entry, { kind: "hidden", agentId });
-        continue;
       }
-      if (item.type === "assistant_message") {
-        visibleSlots.push({ kind: "assistant", turnKey: turn.turnKey });
-      } else if (item.type === "user_message" || isAgentMessagePrompt(item)) {
-        visibleSlots.push({ kind: "user", turnKey: turn.turnKey });
-      } else {
-        visibleSlots.push({ kind: "other", turnKey: turn.turnKey });
-      }
-    }
-  }
-
-  // 根据最终可见行顺序计算下方邻居信息，严格标记 belowInSameTurn 对齐宿主 layout.ts 的 footer 规则。
-  for (let i = 0; i < visibleSlots.length; i += 1) {
-    const slot = visibleSlots[i]!;
-    if (!slot.target) continue;
-    const below = visibleSlots[i + 1];
-    if (below) {
-      slot.target.hasVisibleBelow = true;
-      slot.target.belowKind = below.kind;
-      slot.target.belowInSameTurn = below.turnKey === slot.turnKey;
-    } else {
-      slot.target.hasVisibleBelow = false;
-      slot.target.belowKind = null;
-      slot.target.belowInSameTurn = false;
     }
   }
 
@@ -667,7 +593,6 @@ export function compileGroupingModel(input: {
     turnsByKey,
     roleByCallId,
     roleByMessageId,
-    assistantRolesByFingerprint,
     reasoningRoles,
     reasoningByFingerprint,
     structuralSignature: signatureTokens.join(";"),

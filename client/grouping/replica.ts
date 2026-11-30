@@ -7,7 +7,11 @@ import type {
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import type { AgentTimelineItem, ToolCallTimelineItem } from "@getpaseo/protocol/agent-types";
 import { getPreferences } from "../preferences-store";
-import { observeReasoningStream } from "./expansion";
+import {
+  listExplicitExpandedKeys,
+  migrateExpanded,
+  observeReasoningStream,
+} from "./expansion";
 import { compileGroupingModel, EMPTY_COMPILED_MODEL, isAgentMessagePrompt } from "./model";
 import { textFingerprint } from "./summary";
 import type {
@@ -31,8 +35,6 @@ const RELEASE_GRACE_MS = 5000;
 const MAX_TAIL_RETRIES = 3;
 const BASE_RETRY_DELAY_MS = 1500;
 const MAX_OLDER_PAGES_PER_SESSION = 25;
-const DISCOVERY_COOLDOWN_MS = 4000;
-const DISCOVERY_AGENT_LIMIT = 20;
 
 function readGroupingPrefs(): GroupingPreferences {
   const prefs = getPreferences();
@@ -98,6 +100,64 @@ function allSameRole(roles: readonly ItemRole[]): boolean {
   return true;
 }
 
+/**
+ * 降级行收敛为正式行时，将用户在降级键上点过的展开状态迁移到正式键：
+ * - 思考降级键 `t-fb:<fp>` -> 正式思考行 `t:<seq>` 或纯思考工作组 `gt:<seq>`（或包含该思考的工作组）
+ * - 工作组降级键 `g:<callId>` -> 当该 callId 并入另一个正式组键（如 `gt:<seq>` 或 `g:<firstCallId>`）时迁移过去
+ */
+function migrateFallbackExpansions(agentId: string, model: CompiledGroupingModel): void {
+  const keys = listExplicitExpandedKeys(agentId);
+  if (keys.length === 0) return;
+
+  for (const key of keys) {
+    if (key.startsWith("t-fb:")) {
+      const fp = key.slice("t-fb:".length);
+      const matches = model.reasoningByFingerprint.get(fp);
+      if (!matches || matches.length === 0) continue;
+      // 找到该思考归属的唯一正式行键（独立思考头 / 工作组头 / 轮次头）。
+      const targetKeys = new Set<string>();
+      for (const candidate of matches) {
+        if ("key" in candidate.role) {
+          targetKeys.add(candidate.role.key);
+        }
+      }
+      if (targetKeys.size === 0) {
+        // 若被并入工作组或相邻思考段中成为成员，回查对应的组键。
+        for (const group of model.thinkingByKey.values()) {
+          if (textFingerprint(group.combinedText) === fp) targetKeys.add(group.key);
+        }
+        for (const group of model.groupsByKey.values()) {
+          if (group.members.some((m) => m.kind === "reasoning" && textFingerprint(m.text) === fp)) {
+            targetKeys.add(group.key);
+          }
+        }
+      }
+      if (targetKeys.size === 1) {
+        const [targetKey] = targetKeys;
+        if (targetKey) migrateExpanded(agentId, key, targetKey);
+      }
+      continue;
+    }
+
+    if (key.startsWith("g:") && !model.groupsByKey.has(key)) {
+      const callId = key.slice("g:".length);
+      const role = model.roleByCallId.get(callId);
+      if (!role) continue;
+      if (role.kind === "group_head" || role.kind === "turn_head" || role.kind === "failed_call") {
+        migrateExpanded(agentId, key, role.key);
+        continue;
+      }
+      // 若该 callId 已作为后续成员并入某个正式工作组，把降级键状态迁移到该工作组的正式键。
+      for (const group of model.groupsByKey.values()) {
+        if (group.members.some((m) => m.kind === "tool_call" && m.call.callId === callId)) {
+          migrateExpanded(agentId, key, group.key);
+          break;
+        }
+      }
+    }
+  }
+}
+
 export class AgentReplica {
   readonly agentId: string;
   private readonly timeline: PaseoAgentTimelineHandle;
@@ -117,9 +177,11 @@ export class AgentReplica {
   private ready = false;
   private disposed = false;
 
-  /** 单调请求代号与 epoch 代数，用于丢弃过时的尾拉/翻页响应，防止覆盖 replacement。 */
+  /** 单调请求代号与 epoch 代数：同 epoch 合并在途尾拉；新 epoch 立即重拉并丢弃旧响应。 */
   private tailRequestId = 0;
   private epochGeneration = 0;
+  private tailInFlight = false;
+  private inFlightTailEpoch: string | null = null;
   private tailRetryCount = 0;
   private tailRetryTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -202,6 +264,7 @@ export class AgentReplica {
   }
 
   retain(): () => void {
+    if (this.disposed) return () => {};
     if (this.releaseTimer !== null) {
       clearTimeout(this.releaseTimer);
       this.releaseTimer = null;
@@ -209,7 +272,8 @@ export class AgentReplica {
     this.refCount += 1;
     if (this.refCount === 1 && !this.subscription) {
       this.start();
-    } else if (!this.ready && this.tailRetryTimer === null) {
+    } else if (!this.ready && !this.tailInFlight && this.tailRetryTimer === null) {
+      // 只有上次首拉已彻底失败且没有在途请求时才恢复重拉，绝不在首屏 20 行并发挂载时重复发请求。
       this.tailRetryCount = 0;
       void this.fetchTail(true);
     }
@@ -221,36 +285,19 @@ export class AgentReplica {
       if (this.refCount === 0 && !this.disposed) {
         this.releaseTimer = setTimeout(() => {
           this.releaseTimer = null;
-          if (this.refCount === 0) this.dispose();
+          if (this.refCount === 0 && !this.disposed) this.dispose();
         }, RELEASE_GRACE_MS);
       }
     };
   }
 
-  /** 用外部预先拉取的尾页激活副本（例如 Codex 纯多段回复会话发现时）。 */
-  hydrateFromDiscoveryPage(page: TimelinePage): void {
-    if (this.disposed) return;
-    if (!this.subscription) {
-      this.subscription = this.timeline.subscribe((event) => {
-        this.handleEvent(event);
-      });
-      void this.subscription.ready.catch((error) => {
-        console.warn("[polish-v2] timeline subscribe failed", { agentId: this.agentId, error });
-      });
-    }
-    this.applyTailPage(page, true);
-    // 给宿主重算和 TurnSummaryRenderer 挂载留出窗口；若无人 retain 则按宽限自动释放。
-    if (this.refCount === 0 && this.releaseTimer === null) {
-      this.releaseTimer = setTimeout(() => {
-        this.releaseTimer = null;
-        if (this.refCount === 0) this.dispose();
-      }, RELEASE_GRACE_MS);
-    }
-  }
-
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.epochGeneration += 1;
+    this.tailRequestId += 1;
+    this.tailInFlight = false;
+    this.inFlightTailEpoch = null;
     if (this.releaseTimer !== null) {
       clearTimeout(this.releaseTimer);
       this.releaseTimer = null;
@@ -278,6 +325,11 @@ export class AgentReplica {
       isAgentRunning: this.isAgentRunning,
       previous: prevModel,
     });
+
+    if (this.ready) {
+      migrateFallbackExpansions(this.agentId, nextModel);
+    }
+
     const oldestSeq = this.entries[0]?.seqStart ?? null;
     this.snapshot = {
       version: prevSnapshot.version + 1,
@@ -292,7 +344,6 @@ export class AgentReplica {
       prevSnapshot.hasOlder !== this.hasOlder ||
       prevSnapshot.oldestSeq !== oldestSeq;
 
-    // 仅通知受影响的行订阅者：历史中对象引用未变的组 0 次重渲染。
     for (const [channel, listeners] of this.rowListeners) {
       const sep = channel.indexOf("\0");
       const kind = channel.slice(0, sep) as ReplicaRowKind;
@@ -336,8 +387,8 @@ export class AgentReplica {
         wholeTurns: true,
       })
       .then((page) => {
-        this.loadingOlder = false;
         if (this.disposed || expectedGen !== this.epochGeneration) return;
+        this.loadingOlder = false;
         if (page.error) {
           console.warn("[polish-v2] timeline older page failed", {
             agentId: this.agentId,
@@ -347,13 +398,14 @@ export class AgentReplica {
         }
         if (expectedEpoch !== null && page.epoch !== expectedEpoch) {
           this.resetForNewEpoch(page.epoch);
-          void this.fetchTail(true);
+          void this.fetchTail(true, true);
           return;
         }
         this.olderPagesFetched += 1;
         this.mergeOlderPage(page);
       })
       .catch((error) => {
+        if (this.disposed || expectedGen !== this.epochGeneration) return;
         this.loadingOlder = false;
         console.warn("[polish-v2] timeline older page rejected", {
           agentId: this.agentId,
@@ -362,21 +414,13 @@ export class AgentReplica {
       });
   }
 
-  /** 测试与诊断接口：手动注入实时事件（与线上 subscribe 路径完全一致）。 */
-  ingestEvent(event: PaseoAgentTimelineEvent): void {
-    this.handleEvent(event);
-  }
-
-  /** 测试与诊断接口：应用拉取到的尾页。 */
-  ingestTailPage(page: TimelinePage, replace: boolean): void {
-    this.applyTailPage(page, replace);
-  }
-
   private start(): void {
+    if (this.disposed) return;
     this.subscription = this.timeline.subscribe((event) => {
       this.handleEvent(event);
     });
     void this.subscription.ready.catch((error) => {
+      if (this.disposed) return;
       console.warn("[polish-v2] timeline subscribe failed", { agentId: this.agentId, error });
     });
     void this.fetchTail(true);
@@ -406,18 +450,24 @@ export class AgentReplica {
     this.tailRetryCount += 1;
     this.tailRetryTimer = setTimeout(() => {
       this.tailRetryTimer = null;
-      if (!this.disposed) void this.fetchTail(replace);
+      if (!this.disposed) void this.fetchTail(replace, true);
     }, delay);
   }
 
-  private async fetchTail(replace: boolean): Promise<void> {
+  private async fetchTail(replace: boolean, force = false): Promise<void> {
     if (this.disposed) return;
+    // 同一 agent、同一 epoch 只保留一个在途尾拉请求，避免首屏并发挂载发重复请求。
+    if (!force && this.tailInFlight && this.inFlightTailEpoch === this.epoch) {
+      return;
+    }
     if (this.tailRetryTimer !== null) {
       clearTimeout(this.tailRetryTimer);
       this.tailRetryTimer = null;
     }
     const reqId = ++this.tailRequestId;
     const expectedGen = this.epochGeneration;
+    this.tailInFlight = true;
+    this.inFlightTailEpoch = this.epoch;
     try {
       const page = await this.timeline.refetch({
         direction: "tail",
@@ -447,10 +497,16 @@ export class AgentReplica {
         error,
       });
       this.scheduleTailRetry(replace);
+    } finally {
+      if (reqId === this.tailRequestId) {
+        this.tailInFlight = false;
+        this.inFlightTailEpoch = null;
+      }
     }
   }
 
   private applyTailPage(page: TimelinePage, replace: boolean): void {
+    if (this.disposed) return;
     const epochChanged = this.epoch !== null && this.epoch !== page.epoch;
     if (epochChanged) {
       this.epochGeneration += 1;
@@ -467,51 +523,62 @@ export class AgentReplica {
       incoming.length > 0 ? incoming[incoming.length - 1]!.seqEnd : -1,
     );
 
-    // 保留同 epoch 中已先到达但序号大于当前页尾的实时事件，绝不让滞后的尾页覆盖新事件。
-    const newerLiveEntries: TimelineEntry[] = [];
-    const newerToolByCallId = new Map<string, TimelineEntry>();
+    // 同 epoch 下，本地条目的 seqEnd 大于页尾时（无论工具调用、流式思考还是回复），一律保留本地更新的版本。
+    const newerLocalEntries: TimelineEntry[] = [];
     if (!epochChanged) {
       for (const existing of this.entries) {
         const sameEpoch = existing.epoch === undefined || existing.epoch === page.epoch;
         if (!sameEpoch) continue;
-        if (existing.item.type === "tool_call" && !isAgentMessagePrompt(existing.item)) {
-          if (existing.seqEnd > pageMaxSeq) {
-            newerToolByCallId.set(existing.item.callId, existing);
-          }
-        }
-        if (existing.seqStart > pageMaxSeq) {
-          newerLiveEntries.push(existing);
+        if (existing.seqEnd > pageMaxSeq) {
+          newerLocalEntries.push(existing);
         }
       }
     }
 
-    // 若某个 callId 在尾页里有旧状态，而本地实时流已收到更新的 seqEnd，保留较新的本地版本。
+    const consumedLocal = new Set<TimelineEntry>();
     const mergedIncoming = incoming.map((entry) => {
-      if (entry.item.type === "tool_call" && !isAgentMessagePrompt(entry.item)) {
-        const newer = newerToolByCallId.get(entry.item.callId);
-        if (newer && newer.seqEnd > entry.seqEnd) {
-          return {
-            ...newer,
-            seqStart: entry.seqStart,
-            epoch: page.epoch,
-          };
+      const entryItem = entry.item;
+      if (entryItem.type === "tool_call" && !isAgentMessagePrompt(entryItem)) {
+        const entryCallId = entryItem.callId;
+        const match = newerLocalEntries.find(
+          (local) =>
+            local.item.type === "tool_call" &&
+            !isAgentMessagePrompt(local.item) &&
+            local.item.callId === entryCallId &&
+            local.seqEnd > entry.seqEnd,
+        );
+        if (match) {
+          consumedLocal.add(match);
+          return { ...match, seqStart: entry.seqStart, epoch: page.epoch };
+        }
+        return entry;
+      }
+
+      if (entryItem.type === "reasoning" || entryItem.type === "assistant_message") {
+        // 序号区间与尾页条目重叠且本地 seqEnd 更大（例如 seq=2 的 pre 已和 seq=3 的 fix 合并），保留更新的本地版本。
+        const match = newerLocalEntries.find((local) => {
+          if (consumedLocal.has(local)) return false;
+          if (local.item.type !== entryItem.type) return false;
+          if (
+            local.item.type === "assistant_message" &&
+            entryItem.type === "assistant_message" &&
+            local.item.messageId !== entryItem.messageId
+          ) {
+            return false;
+          }
+          return local.seqStart <= entry.seqEnd && local.seqEnd > entry.seqEnd;
+        });
+        if (match) {
+          consumedLocal.add(match);
+          return { ...match, seqStart: Math.min(entry.seqStart, match.seqStart), epoch: page.epoch };
         }
       }
       return entry;
     });
 
-    const incomingCallIds = new Set<string>();
-    for (const entry of mergedIncoming) {
-      if (entry.item.type === "tool_call" && !isAgentMessagePrompt(entry.item)) {
-        incomingCallIds.add(entry.item.callId);
-      }
-    }
-    const trailingLive = newerLiveEntries.filter((entry) => {
-      if (entry.item.type === "tool_call" && !isAgentMessagePrompt(entry.item)) {
-        return !incomingCallIds.has(entry.item.callId);
-      }
-      return true;
-    });
+    const trailingLive = newerLocalEntries.filter(
+      (local) => !consumedLocal.has(local) && local.seqStart > pageMaxSeq,
+    );
 
     if (replace || epochChanged || this.entries.length === 0) {
       this.entries = [...mergedIncoming, ...trailingLive];
@@ -533,6 +600,7 @@ export class AgentReplica {
   }
 
   private mergeOlderPage(page: TimelinePage): void {
+    if (this.disposed) return;
     const incoming = page.entries.map((entry) => pageEntryToTimelineEntry(entry, page.epoch));
     if (incoming.length === 0) {
       this.hasOlder = false;
@@ -555,13 +623,13 @@ export class AgentReplica {
     if (inner.type === "replacement") {
       this.resetForNewEpoch(inner.epoch);
       this.recompile();
-      void this.fetchTail(true);
+      void this.fetchTail(true, true);
       return;
     }
 
     if (inner.type === "subscription_restored") {
       this.tailRetryCount = 0;
-      void this.fetchTail(false);
+      void this.fetchTail(false, true);
       return;
     }
 
@@ -600,7 +668,7 @@ export class AgentReplica {
 
     if (eventEpoch && this.epoch && eventEpoch !== this.epoch) {
       this.resetForNewEpoch(eventEpoch);
-      void this.fetchTail(true);
+      void this.fetchTail(true, true);
       return;
     }
     if (eventEpoch && !this.epoch) {
@@ -771,20 +839,16 @@ export class AgentReplica {
 
 /**
  * 托管所有已打开 agent 的时间线副本，并提供严格归属验证的全局查询接口给 transformer。
- * 原则：只有明确确认“当前 agent 的当前条目”归属时才返回角色；确认不了返回 null 降级显示。
+ * 原则：只有明确确认归属时才返回角色；确认不了返回 null 降级显示或保留原生行。
  */
 export class ReplicaManager {
   private readonly replicas = new Map<string, AgentReplica>();
   private readonly client: PluginClientContext;
   private readonly scheduleRecompute: () => void;
+  private disposed = false;
 
   private fullRecomputePass = false;
   private consumedReasoningByKey = new Map<string, number>();
-  private consumedAssistantByKey = new Map<string, number>();
-
-  private discoveryInFlight = false;
-  private lastDiscoveryAt = 0;
-  private pendingDiscoveryTargets = new Map<string, { messageId?: string; fingerprint: string }>();
 
   constructor(client: PluginClientContext, scheduleRecompute: () => void) {
     this.client = client;
@@ -793,23 +857,25 @@ export class ReplicaManager {
 
   /** 标记接下来同步运行的宿主重算为全量遍历（顺序游标仅在此时启用，并在微任务结束后自动清空）。 */
   beginFullRecomputePass(): void {
+    if (this.disposed) return;
     this.fullRecomputePass = true;
     this.consumedReasoningByKey.clear();
-    this.consumedAssistantByKey.clear();
     void Promise.resolve().then(() => {
       this.fullRecomputePass = false;
       this.consumedReasoningByKey.clear();
-      this.consumedAssistantByKey.clear();
     });
   }
 
-  getOrCreate(agentId: string): AgentReplica {
+  getOrCreate(agentId: string): AgentReplica | null {
+    if (this.disposed) return null;
     let replica = this.replicas.get(agentId);
     if (!replica) {
       replica = new AgentReplica(
         agentId,
         this.client.paseo.agents.ref(agentId).timeline,
-        this.scheduleRecompute,
+        () => {
+          if (!this.disposed) this.scheduleRecompute();
+        },
         () => {
           if (this.replicas.get(agentId) === replica) {
             this.replicas.delete(agentId);
@@ -826,28 +892,30 @@ export class ReplicaManager {
   }
 
   retain(agentId: string): () => void {
-    return this.getOrCreate(agentId).retain();
+    const replica = this.getOrCreate(agentId);
+    return replica ? replica.retain() : () => {};
   }
 
   recompileAll(prefs: GroupingPreferences): void {
+    if (this.disposed) return;
     for (const replica of this.replicas.values()) {
       replica.recompile(prefs);
     }
   }
 
   disposeAll(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     for (const replica of [...this.replicas.values()]) {
       replica.dispose();
     }
     this.replicas.clear();
-    this.pendingDiscoveryTargets.clear();
+    this.consumedReasoningByKey.clear();
   }
 
-  /**
-   * 仅通过 callId 精确匹配已建副本；绝不做跨 agent 乐观吸收。
-   * 未命中或（极罕见地）跨多副本冲突时返回 null，由 transformer 降级显示单条行并引导建立副本。
-   */
+  /** 仅通过 callId 精确匹配唯一副本；未命中或冲突时返回 null 降级显示。 */
   lookupToolCall(call: ToolCallTimelineItem): ItemRole | null {
+    if (this.disposed) return null;
     let matched: ItemRole | null = null;
     for (const replica of this.replicas.values()) {
       const role = replica.model.roleByCallId.get(call.callId);
@@ -860,46 +928,44 @@ export class ReplicaManager {
 
   /**
    * 严格归属的 reasoning 查找：
-   * 1. 跨多个不同 agent 命中同一文本指纹 -> 无法确认归属 -> 返回 null 降级显示。
-   * 2. 同 agent 内多条相同文本且角色不一致时：
-   *    - streaming 态只匹配活跃流式条目（且角色需唯一），绝不用历史第 1 段的游标把实时段误隐藏；
-   *    - complete 态仅在插件主动触发的全量重算周期内按顺序游标消费，增量单条进入时不猜位置。
-   * 3. streaming 前缀匹配只匹配活跃流式条目，且须归属唯一 agent。
+   * - 完成态思考必须全文一致，跨多 agent 或多处角色不一致（非全量重算）一律返回 null；
+   * - 流式态（phase==="streaming"）的前缀匹配只允许命中“该副本当前正在流式的末尾思考”，
+   *   绝不命中历史已完成思考，且跨多 agent 命中时返回 null。
    */
   lookupReasoning(text: string, phase: "streaming" | "complete"): ItemRole | null {
+    if (this.disposed) return null;
     const trimmed = text.trim();
     if (!trimmed) return null;
 
     const fp = textFingerprint(text);
-    const matchesByAgent: Array<{ agentId: string; candidates: readonly ReasoningRoleEntry[] }> = [];
+    const matchesByAgent: Array<{ agentId: string; candidates: ReasoningRoleEntry[] }> = [];
     for (const replica of this.replicas.values()) {
-      const candidates = replica.model.reasoningByFingerprint.get(fp);
-      if (candidates && candidates.length > 0) {
-        matchesByAgent.push({ agentId: replica.agentId, candidates });
+      const bucket = replica.model.reasoningByFingerprint.get(fp);
+      if (!bucket || bucket.length === 0) continue;
+      const exact = bucket.filter((entry) => entry.text.trim() === trimmed);
+      if (exact.length > 0) {
+        matchesByAgent.push({ agentId: replica.agentId, candidates: exact });
       }
     }
 
     if (matchesByAgent.length > 1) {
-      // 跨多个 agent 存在相同思考文本，无法确认归属，宁可降级显示绝不误隐藏。
       return null;
     }
 
     if (matchesByAgent.length === 1) {
       const { agentId, candidates } = matchesByAgent[0]!;
+      if (phase === "streaming") {
+        // 流式态只允许命中当前正在流式的末尾思考；绝不用历史已完成思考的角色把新会话流式思考隐藏。
+        const trailingLive = candidates.filter((c) => c.isTrailingStreaming);
+        if (trailingLive.length === 1) return trailingLive[0]!.role;
+        return null;
+      }
       if (candidates.length === 1) {
         return candidates[0]!.role;
       }
       const roles = candidates.map((c) => c.role);
       if (allSameRole(roles)) {
         return roles[0]!;
-      }
-      if (phase === "streaming") {
-        const liveMatches = candidates.filter((c) => c.streaming);
-        if (liveMatches.length === 1) return liveMatches[0]!.role;
-        if (liveMatches.length > 1 && allSameRole(liveMatches.map((c) => c.role))) {
-          return liveMatches[0]!.role;
-        }
-        return null;
       }
       if (this.fullRecomputePass) {
         const cursorKey = `${agentId}\0${fp}`;
@@ -912,141 +978,39 @@ export class ReplicaManager {
       return null;
     }
 
-    // 流式前缀互相包含匹配：仅在所有活跃副本的流式尾部中查找，且须归属唯一。
+    // 流式前缀互相包含匹配：严格限定只匹配各副本最末尾且仍在流式的思考，且须归属唯一。
     if (phase === "streaming") {
-      let matchedAgentId: string | null = null;
-      const matchedRoles: ItemRole[] = [];
+      let matchedRole: ItemRole | null = null;
       for (const replica of this.replicas.values()) {
         const list = replica.model.reasoningRoles;
-        for (let i = list.length - 1; i >= 0; i -= 1) {
-          const candidate = list[i]!;
-          if (!candidate.streaming) continue;
-          const cTrim = candidate.text.trim();
-          if (!cTrim) continue;
-          if (cTrim.startsWith(trimmed) || trimmed.startsWith(cTrim)) {
-            if (matchedAgentId !== null && matchedAgentId !== replica.agentId) {
-              return null;
-            }
-            matchedAgentId = replica.agentId;
-            matchedRoles.push(candidate.role);
-          }
-          if (list.length - i > 6) break;
+        const last = list[list.length - 1];
+        if (!last || !last.isTrailingStreaming) continue;
+        const cTrim = last.text.trim();
+        if (!cTrim) continue;
+        if (cTrim.startsWith(trimmed) || trimmed.startsWith(cTrim)) {
+          if (matchedRole) return null;
+          matchedRole = last.role;
         }
       }
-      if (matchedRoles.length === 1) return matchedRoles[0]!;
-      if (matchedRoles.length > 1 && allSameRole(matchedRoles)) return matchedRoles[0]!;
+      return matchedRole;
     }
 
     return null;
   }
 
   /**
-   * 严格归属的 assistant_message 查找（仅 turnFold=codex 使用）：
-   * 无法确认归属时一律返回 null，让宿主按原生渲染（绝不误隐藏最后一条回复）。
+   * 仅通过 messageId 精确匹配唯一副本；没有 messageId 或跨副本冲突一律返回 null 保留原行。
    */
-  lookupAssistantMessage(text: string, messageId: string | undefined): ItemRole | null {
-    if (messageId) {
-      let matched: ItemRole | null = null;
-      for (const replica of this.replicas.values()) {
-        const role = replica.model.roleByMessageId.get(messageId);
-        if (!role) continue;
-        if (matched) return null;
-        matched = role;
-      }
-      return matched;
-    }
-
-    const fp = textFingerprint(text);
-    const matchesByAgent: Array<{ agentId: string; roles: readonly ItemRole[] }> = [];
+  lookupAssistantMessage(messageId: string | undefined): ItemRole | null {
+    if (this.disposed || !messageId) return null;
+    let matched: ItemRole | null = null;
     for (const replica of this.replicas.values()) {
-      const roles = replica.model.assistantRolesByFingerprint.get(fp);
-      if (roles && roles.length > 0) {
-        matchesByAgent.push({ agentId: replica.agentId, roles });
-      }
+      const role = replica.model.roleByMessageId.get(messageId);
+      if (!role) continue;
+      if (matched) return null;
+      matched = role;
     }
-    if (matchesByAgent.length !== 1) return null;
-
-    const { agentId, roles } = matchesByAgent[0]!;
-    if (roles.length === 1) return roles[0]!;
-    if (allSameRole(roles)) return roles[0]!;
-    if (this.fullRecomputePass) {
-      const cursorKey = `${agentId}\0${fp}`;
-      const cursor = this.consumedAssistantByKey.get(cursorKey) ?? 0;
-      if (cursor < roles.length) {
-        this.consumedAssistantByKey.set(cursorKey, cursor + 1);
-        return roles[cursor]!;
-      }
-    }
-    return null;
-  }
-
-  /**
-   * 解决 Codex 模式下“仅有连续多段回复、无工具与非空思考”的会话副本初始化问题：
-   * 原回复仍返回 undefined 保持原生渲染；后台节流扫描最近会话，命中包含该回复且含可折叠轮次的 agent 后激活副本并重算。
-   */
-  discoverAgentForAssistant(text: string, messageId: string | undefined): void {
-    if (!text.trim()) return;
-    const fingerprint = textFingerprint(text);
-    const targetKey = messageId ? `m:${messageId}` : `f:${fingerprint}`;
-    this.pendingDiscoveryTargets.set(targetKey, { messageId, fingerprint });
-
-    const now = Date.now();
-    if (this.discoveryInFlight || now - this.lastDiscoveryAt < DISCOVERY_COOLDOWN_MS) {
-      return;
-    }
-    this.discoveryInFlight = true;
-    this.lastDiscoveryAt = now;
-
-    void this.runAssistantDiscovery().finally(() => {
-      this.discoveryInFlight = false;
-    });
-  }
-
-  private async runAssistantDiscovery(): Promise<void> {
-    const targets = [...this.pendingDiscoveryTargets.values()];
-    this.pendingDiscoveryTargets.clear();
-    if (targets.length === 0) return;
-
-    let listed;
-    try {
-      listed = await this.client.paseo.agents.list({ page: { limit: DISCOVERY_AGENT_LIMIT } });
-    } catch (error) {
-      console.warn("[polish-v2] agent discovery list failed", error);
-      return;
-    }
-
-    const candidates = listed.entries
-      .map((entry) => entry.agent.id)
-      .filter((agentId) => !this.replicas.has(agentId));
-
-    for (const agentId of candidates) {
-      try {
-        const page = await this.client.paseo.agents.ref(agentId).timeline.refetch({
-          direction: "tail",
-          projection: "projected",
-          limit: INITIAL_TAIL_LIMIT,
-          wholeTurns: true,
-        });
-        if (page.error || page.entries.length === 0) continue;
-
-        const matchesTarget = page.entries.some((entry) => {
-          if (entry.item.type !== "assistant_message") return false;
-          for (const target of targets) {
-            if (target.messageId && entry.item.messageId === target.messageId) return true;
-            if (!target.messageId && textFingerprint(entry.item.text) === target.fingerprint) {
-              return true;
-            }
-          }
-          return false;
-        });
-        if (!matchesTarget) continue;
-
-        const replica = this.getOrCreate(agentId);
-        replica.hydrateFromDiscoveryPage(page);
-      } catch (error) {
-        console.warn("[polish-v2] agent discovery refetch failed", { agentId, error });
-      }
-    }
+    return matched;
   }
 }
 
@@ -1073,7 +1037,6 @@ const getEmptyRowState = <K extends ReplicaRowKind>(): ReplicaRowState<K> =>
 
 /**
  * 供时间线 renderer 按 (agentId, kind, key) 细粒度订阅单行数据，并在挂载期间持有副本引用计数。
- * 流式输出时只有数据实际变化的行重渲染，其余历史行 0 次重渲染。
  */
 export function useReplicaRow<K extends ReplicaRowKind>(
   agentId: string,

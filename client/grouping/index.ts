@@ -205,19 +205,17 @@ export function installGrouping(client: PluginClientContext): () => void {
     );
 
     // 仅在 turnFold=codex 时接入 assistant_message，Claude 模式完全零侵入。
-    // 最后一条回复、所有流式回复及未确认归属的回复永远返回 undefined 留给原生渲染。
+    // 只在 messageId 精确命中唯一副本时介入；无 messageId、流式或归属不明一律返回 undefined 保留原生渲染。
     if (prefs.turnFold === "codex") {
       nextCleanups.push(
         client.addTimelineTransformer({
           id: `polish-grouping-assistant-${suffix}`,
           query: { itemType: "assistant_message" },
           transform({ item, phase }) {
-            if (phase === "streaming") return undefined;
-            const role = currentManager.lookupAssistantMessage(item.text, item.messageId);
-            if (role) return roleToResult(role);
-            // 纯多段回复会话可能无工具与非空思考行，后台节流发现归属会话并建立副本。
-            currentManager.discoverAgentForAssistant(item.text, item.messageId);
-            return undefined;
+            if (phase === "streaming" || !item.messageId) return undefined;
+            const role = currentManager.lookupAssistantMessage(item.messageId);
+            if (!role) return undefined;
+            return roleToResult(role);
           },
         }),
       );

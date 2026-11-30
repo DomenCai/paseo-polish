@@ -33,6 +33,35 @@ export function toggleExpanded(agentId: string, rowKey: string): void {
   setExpanded(agentId, rowKey, !getExpanded(agentId, rowKey));
 }
 
+/** 返回该 agent 中用户主动点击过的所有 rowKey（未点过的不会出现）。 */
+export function listExplicitExpandedKeys(agentId: string): string[] {
+  const agentMap = expansionByAgent.get(agentId);
+  if (!agentMap || agentMap.size === 0) return [];
+  return [...agentMap.keys()];
+}
+
+/**
+ * 降级行收敛为正式行时，将用户在降级键上点过的状态迁移到正式键。
+ * 仅当 fromKey 确实被用户点过、且 toKey 尚未被用户单独操作过时迁移。
+ */
+export function migrateExpanded(agentId: string, fromKey: string, toKey: string): boolean {
+  if (fromKey === toKey) return false;
+  const agentMap = expansionByAgent.get(agentId);
+  if (!agentMap || !agentMap.has(fromKey)) return false;
+  if (agentMap.has(toKey)) {
+    agentMap.delete(fromKey);
+    return false;
+  }
+  const value = agentMap.get(fromKey)!;
+  agentMap.delete(fromKey);
+  agentMap.set(toKey, value);
+  const listeners = listenersByKey.get(compositeKey(agentId, toKey));
+  if (listeners) {
+    for (const listener of listeners) listener();
+  }
+  return true;
+}
+
 export function useExpanded(agentId: string, rowKey: string): [boolean, () => void] {
   const subscribe = useCallback(
     (listener: () => void) => {

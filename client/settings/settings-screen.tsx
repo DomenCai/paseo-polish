@@ -48,7 +48,7 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
         <SettingsCard>
           <SettingsSelect
             label="工具调用合并"
-            hint="实验性：运行中显示当前步骤。每个打开会话多一份时间线订阅，新调用可能短暂单独成行，收起内容 Ctrl+F 搜不到，需将聊天显示设为「完整」"
+            hint="实验性：运行中显示当前步骤。每个打开的会话会额外拉取一次时间线并保持订阅，新调用可能短暂单独成行，收起内容 Ctrl+F 搜不到，需将聊天显示设为「完整」"
             value={values.grouping}
             options={[
               { label: "Paseo 原生分组（稳定）", value: "native" },

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Pressable, StyleSheet, Text, View, type ScrollView as NativeScrollView, type ViewStyle } from "react-native";
+import { Pressable, StyleSheet, Text, View, type ScrollView as NativeScrollView } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { Icon, Markdown, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
@@ -17,10 +17,8 @@ import {
   singleLine,
 } from "../summary";
 import type {
-  BelowRowKind,
   FailedToolRow as FailedToolRowModel,
   FoldedTurn,
-  SpacingMeta,
   ThinkingGroup,
   WorkGroup,
   WorkMember,
@@ -70,19 +68,6 @@ function getSkeletonTokens(): SkeletonTokens {
 
 function useSkeletonTokens(): SkeletonTokens {
   return useSyncExternalStore(subscribeSkeleton, getSkeletonTokens, getSkeletonTokens);
-}
-
-/**
- * 安全间距回收（严格对齐宿主 layout.ts:314-336 与 spacing.ts:21-45）：
- * 只有在“下面有可见行”且“下面可见行与当前行属于同一轮次”（保证无 completedFooter，宿主必然给了 16px 底距）
- * 时才温和回收；跨轮、末项或下方为 user/other 时一律不加负边距。
- */
-function spacingCompensationStyle(meta: SpacingMeta | null, nested: boolean): ViewStyle | null {
-  if (nested || !meta || !meta.hasVisibleBelow || !meta.belowInSameTurn) return null;
-  const below: BelowRowKind = meta.belowKind;
-  if (below === "work") return { marginBottom: -12 };
-  if (below === "assistant") return { marginBottom: -10 };
-  return null;
 }
 
 function isToolCallLike(value: unknown): value is ToolCallTimelineItem {
@@ -302,14 +287,12 @@ function WorkGroupBlock({
   theme,
   tokens,
   compact,
-  nested = false,
 }: {
   agentId: string;
   group: WorkGroup;
   theme: PluginTheme;
   tokens: SkeletonTokens;
   compact: boolean;
-  nested?: boolean;
 }) {
   const [expanded, toggleExpanded] = useExpanded(agentId, group.key);
   const [hovered, setHovered] = useState(false);
@@ -336,7 +319,7 @@ function WorkGroupBlock({
   };
 
   return (
-    <View style={[styles.rowRoot, spacingCompensationStyle(group, nested)]}>
+    <View style={styles.rowRoot}>
       <Pressable
         accessibilityRole="button"
         onPress={toggleExpanded}
@@ -426,13 +409,11 @@ function ThinkingBlock({
   group,
   theme,
   tokens,
-  nested = false,
 }: {
   agentId: string;
   group: ThinkingGroup;
   theme: PluginTheme;
   tokens: SkeletonTokens;
-  nested?: boolean;
 }) {
   const [expanded, toggleExpanded] = useExpanded(agentId, group.key);
   const [hovered, setHovered] = useState(false);
@@ -445,7 +426,7 @@ function ThinkingBlock({
       : "Thought";
 
   return (
-    <View style={[styles.rowRoot, spacingCompensationStyle(group, nested)]}>
+    <View style={styles.rowRoot}>
       <Pressable
         accessibilityRole="button"
         onPress={toggleExpanded}
@@ -499,14 +480,12 @@ function FailedToolBlock({
   theme,
   tokens,
   compact,
-  nested = false,
 }: {
   agentId: string;
   row: FailedToolRowModel;
   theme: PluginTheme;
   tokens: SkeletonTokens;
   compact: boolean;
-  nested?: boolean;
 }) {
   const [expanded, toggleExpanded] = useExpanded(agentId, row.key);
   const [hovered, setHovered] = useState(false);
@@ -520,7 +499,7 @@ function FailedToolBlock({
   };
 
   return (
-    <View style={[styles.rowRoot, spacingCompensationStyle(row, nested)]}>
+    <View style={styles.rowRoot}>
       <Pressable
         accessibilityRole="button"
         onPress={handlePress}
@@ -596,7 +575,7 @@ function FoldedTurnBlock({
   const [hovered, setHovered] = useState(false);
 
   return (
-    <View style={[styles.rowRoot, spacingCompensationStyle(turn, false)]}>
+    <View style={styles.rowRoot}>
       <Pressable
         accessibilityRole="button"
         onPress={toggleExpanded}
@@ -651,7 +630,6 @@ function FoldedTurnBlock({
                   theme={theme}
                   tokens={tokens}
                   compact={compact}
-                  nested
                 />
               );
             }
@@ -663,7 +641,6 @@ function FoldedTurnBlock({
                   group={part}
                   theme={theme}
                   tokens={tokens}
-                  nested
                 />
               );
             }
@@ -676,7 +653,6 @@ function FoldedTurnBlock({
                   theme={theme}
                   tokens={tokens}
                   compact={compact}
-                  nested
                 />
               );
             }
@@ -704,7 +680,6 @@ export function WorkGroupRenderer({
   const tokens = useSkeletonTokens();
   const group = state.row;
 
-  // 深历史连续补齐：每拉完一页（oldestSeq 推进）若仍未覆盖当前可见行且 hasOlder，继续按游标向前补齐。
   useEffect(() => {
     if (!state.ready || group || !state.hasOlder) return;
     getActiveReplicaManager()?.get(agentId)?.requestOlderHistory();
@@ -741,9 +716,6 @@ export function WorkGroupRenderer({
       summaryText: info.target ? `${info.verb} ${info.target}` : info.verb,
       failedCount: call.status === "failed" ? 1 : 0,
       reasoningOnly: false,
-      hasVisibleBelow: false,
-      belowKind: null,
-      belowInSameTurn: false,
     };
     return (
       <WorkGroupBlock
@@ -764,9 +736,6 @@ export function WorkGroupRenderer({
       combinedText: item.data.fallbackReasoning,
       streaming: Boolean(item.data.fallbackStreaming),
       durationMs: null,
-      hasVisibleBelow: false,
-      belowKind: null,
-      belowInSameTurn: false,
     };
     return (
       <ThinkingBlock agentId={agentId} group={fallbackThinking} theme={theme} tokens={tokens} />
@@ -802,9 +771,6 @@ export function ThinkingRenderer({
       combinedText: item.data.fallbackText,
       streaming: Boolean(item.data.fallbackStreaming),
       durationMs: null,
-      hasVisibleBelow: false,
-      belowKind: null,
-      belowInSameTurn: false,
     };
     return <ThinkingBlock agentId={agentId} group={fallbackGroup} theme={theme} tokens={tokens} />;
   }
@@ -846,9 +812,6 @@ export function FailedToolRenderer({
       turnKey: "",
       call: item.data.fallbackCall,
       timestampMs: Date.now(),
-      hasVisibleBelow: false,
-      belowKind: null,
-      belowInSameTurn: false,
     };
     return (
       <FailedToolBlock

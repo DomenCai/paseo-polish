@@ -16,15 +16,6 @@ export interface TimelineEntry {
   streaming?: boolean;
 }
 
-export type BelowRowKind = "work" | "assistant" | "user" | "other" | null;
-
-export interface SpacingMeta {
-  hasVisibleBelow: boolean;
-  belowKind: BelowRowKind;
-  /** 下方可见项是否与当前行处于同一轮；跨轮时宿主可能挂 completedFooter(gapBelow=0)，禁止回收间距。 */
-  belowInSameTurn: boolean;
-}
-
 export type WorkMember =
   | {
       kind: "tool_call";
@@ -41,7 +32,7 @@ export type WorkMember =
       timestampMs: number;
     };
 
-export interface WorkGroup extends SpacingMeta {
+export interface WorkGroup {
   kind: "work_group";
   key: string;
   turnKey: string;
@@ -55,7 +46,7 @@ export interface WorkGroup extends SpacingMeta {
   reasoningOnly: boolean;
 }
 
-export interface ThinkingGroup extends SpacingMeta {
+export interface ThinkingGroup {
   kind: "thinking";
   key: string;
   turnKey: string;
@@ -64,7 +55,7 @@ export interface ThinkingGroup extends SpacingMeta {
   durationMs: number | null;
 }
 
-export interface FailedToolRow extends SpacingMeta {
+export interface FailedToolRow {
   kind: "failed_tool";
   key: string;
   turnKey: string;
@@ -84,7 +75,7 @@ export type FoldedTurnPart =
   | FailedToolRow
   | IntermediateAssistantPart;
 
-export interface FoldedTurn extends SpacingMeta {
+export interface FoldedTurn {
   kind: "folded_turn";
   key: string;
   summaryText: string;
@@ -104,6 +95,8 @@ export interface ReasoningRoleEntry {
   text: string;
   fingerprint: string;
   streaming: boolean;
+  /** 是否为该副本时间线最末尾正在流式输出的思考条目（前缀匹配仅允许命中此项）。 */
+  isTrailingStreaming: boolean;
   role: ItemRole;
 }
 
@@ -114,7 +107,6 @@ export interface CompiledGroupingModel {
   turnsByKey: ReadonlyMap<string, FoldedTurn>;
   roleByCallId: ReadonlyMap<string, ItemRole>;
   roleByMessageId: ReadonlyMap<string, ItemRole>;
-  assistantRolesByFingerprint: ReadonlyMap<string, readonly ItemRole[]>;
   reasoningRoles: readonly ReasoningRoleEntry[];
   reasoningByFingerprint: ReadonlyMap<string, readonly ReasoningRoleEntry[]>;
   /** 仅编码会影响 transformer 产出的结构签名，用于决定是否需要触发宿主重算。 */
