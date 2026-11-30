@@ -114,61 +114,99 @@ export function installGrouping(client: PluginClientContext): () => void {
 
     currentManager.beginFullRecomputePass();
 
-    // 裁定 3：统一的本代容器头登记与撤回门禁（覆盖 tool_call / reasoning / assistant_message）。
-    // - 容器头校验通过返回插件行时记入 displayedContainers；
+    // 裁定 3 + 同源行撤回门禁（覆盖 tool_call / reasoning / assistant_message）：
+    // - 容器头校验通过返回插件行时记入 displayedContainers，并记录源行身份；
     // - 成员只有所属容器在本代 displayedContainers 中时才返回 []，否则返回 undefined 保留原生；
-    // - 任何已登记的容器头在同代再次转换且校验失败时，撤回其登记并安排重算（从未登记过的失配不触发重算）。
+    // - 只有当当前条目与某个已登记容器头判定为“同一源行”且不再校验为该头时，才撤回那一个头并安排重算；
+    //   其余情况（别的回复段、无关流式/完成态思考、从未登记过的失配）一律不动登记、不触发重算。
     const displayedContainers = new Set<string>();
-    const displayedByCallId = new Map<string, string>();
-    const displayedByMessageId = new Map<string, Set<string>>();
-    const displayedReasoningHeads = new Set<string>();
+    const toolHeadsByCallId = new Map<string, string>();
+    const assistantHeadsByMessageId = new Map<
+      string,
+      Map<string, { token: string; text: string }>
+    >();
+    const reasoningHeads = new Map<string, string>();
 
-    const recordHead = (
-      itemType: "tool_call" | "reasoning" | "assistant_message",
-      sourceKey: string | null,
-      token: string,
-    ) => {
+    const recordToolHead = (callId: string, token: string) => {
+      const prev = toolHeadsByCallId.get(callId);
+      if (prev && prev !== token && displayedContainers.delete(prev)) {
+        scheduleRecompute();
+      }
+      toolHeadsByCallId.set(callId, token);
       displayedContainers.add(token);
-      if (itemType === "tool_call" && sourceKey) {
-        displayedByCallId.set(sourceKey, token);
-      } else if (itemType === "assistant_message" && sourceKey) {
-        let set = displayedByMessageId.get(sourceKey);
-        if (!set) {
-          set = new Set();
-          displayedByMessageId.set(sourceKey, set);
-        }
-        set.add(token);
-      } else if (itemType === "reasoning") {
-        displayedReasoningHeads.add(token);
+    };
+
+    const revokeToolHead = (callId: string) => {
+      const prev = toolHeadsByCallId.get(callId);
+      if (!prev) return;
+      toolHeadsByCallId.delete(callId);
+      if (displayedContainers.delete(prev)) {
+        scheduleRecompute();
       }
     };
 
-    const revokeHeadsAndRecomputeIfNeeded = (
-      itemType: "tool_call" | "reasoning" | "assistant_message",
-      sourceKey: string | null,
-      keepToken?: string,
+    const recordAssistantHead = (
+      messageId: string,
+      segmentKey: string,
+      text: string,
+      token: string,
     ) => {
+      let bySegment = assistantHeadsByMessageId.get(messageId);
+      if (!bySegment) {
+        bySegment = new Map();
+        assistantHeadsByMessageId.set(messageId, bySegment);
+      }
+      const prev = bySegment.get(segmentKey);
+      if (prev && prev.token !== token && displayedContainers.delete(prev.token)) {
+        scheduleRecompute();
+      }
+      bySegment.set(segmentKey, { token, text });
+      displayedContainers.add(token);
+    };
+
+    const revokeAssistantSegmentHead = (messageId: string, segmentKey: string) => {
+      const bySegment = assistantHeadsByMessageId.get(messageId);
+      if (!bySegment) return;
+      const prev = bySegment.get(segmentKey);
+      if (!prev) return;
+      bySegment.delete(segmentKey);
+      if (bySegment.size === 0) assistantHeadsByMessageId.delete(messageId);
+      if (displayedContainers.delete(prev.token)) {
+        scheduleRecompute();
+      }
+    };
+
+    const revokeAssistantHeadsBySameSegment = (messageId: string, text: string) => {
+      const bySegment = assistantHeadsByMessageId.get(messageId);
+      if (!bySegment) return;
       let revoked = false;
-      if (itemType === "tool_call" && sourceKey) {
-        const prev = displayedByCallId.get(sourceKey);
-        if (prev && prev !== keepToken) {
-          displayedByCallId.delete(sourceKey);
-          if (displayedContainers.delete(prev)) revoked = true;
+      for (const [segmentKey, entry] of [...bySegment.entries()]) {
+        if (text === entry.text || (entry.text.length > 0 && text.startsWith(entry.text))) {
+          bySegment.delete(segmentKey);
+          if (displayedContainers.delete(entry.token)) revoked = true;
         }
-      } else if (itemType === "assistant_message" && sourceKey) {
-        const set = displayedByMessageId.get(sourceKey);
-        if (set) {
-          for (const token of [...set]) {
-            if (token === keepToken) continue;
-            set.delete(token);
-            if (displayedContainers.delete(token)) revoked = true;
-          }
-          if (set.size === 0) displayedByMessageId.delete(sourceKey);
-        }
-      } else if (itemType === "reasoning") {
-        for (const token of [...displayedReasoningHeads]) {
-          if (token === keepToken) continue;
-          displayedReasoningHeads.delete(token);
+      }
+      if (bySegment.size === 0) assistantHeadsByMessageId.delete(messageId);
+      if (revoked) {
+        scheduleRecompute();
+      }
+    };
+
+    const recordReasoningHead = (token: string, text: string) => {
+      reasoningHeads.set(token, text);
+      displayedContainers.add(token);
+    };
+
+    const revokeReasoningHeadsByStrictPrefix = (text: string) => {
+      if (!text) return;
+      let revoked = false;
+      for (const [token, recordedText] of [...reasoningHeads.entries()]) {
+        if (
+          recordedText.length > 0 &&
+          text.length > recordedText.length &&
+          text.startsWith(recordedText)
+        ) {
+          reasoningHeads.delete(token);
           if (displayedContainers.delete(token)) revoked = true;
         }
       }
@@ -177,22 +215,7 @@ export function installGrouping(client: PluginClientContext): () => void {
       }
     };
 
-    const applyMatchedRole = (
-      itemType: "tool_call" | "reasoning" | "assistant_message",
-      sourceKey: string | null,
-      role: ItemRole,
-    ): PluginTimelineTransformResult | undefined => {
-      if (isContainerHeadRole(role)) {
-        const token = containerToken(role.agentId, role.key);
-        if (itemType !== "reasoning") {
-          revokeHeadsAndRecomputeIfNeeded(itemType, sourceKey, token);
-        }
-        recordHead(itemType, sourceKey, token);
-        return roleToResult(role);
-      }
-      if (itemType !== "reasoning") {
-        revokeHeadsAndRecomputeIfNeeded(itemType, sourceKey);
-      }
+    const renderNonHeadRole = (role: ItemRole): PluginTimelineTransformResult | undefined => {
       if (role.kind === "hidden") {
         return displayedContainers.has(containerToken(role.agentId, role.containerKey))
           ? { items: [] }
@@ -213,9 +236,16 @@ export function installGrouping(client: PluginClientContext): () => void {
         transform({ item }) {
           if (isAgentMessagePrompt(item)) return undefined;
           const role = currentManager.lookupToolCall(item);
-          if (role) return applyMatchedRole("tool_call", item.callId, role);
+          if (role) {
+            if (isContainerHeadRole(role)) {
+              recordToolHead(item.callId, containerToken(role.agentId, role.key));
+              return roleToResult(role);
+            }
+            revokeToolHead(item.callId);
+            return renderNonHeadRole(role);
+          }
 
-          revokeHeadsAndRecomputeIfNeeded("tool_call", item.callId);
+          revokeToolHead(item.callId);
 
           // 仅对未建副本的 tool_call 输出降级插件行，供 renderer 拿到 agentId 初始化副本。
           const activePrefs = getPreferences();
@@ -258,18 +288,22 @@ export function installGrouping(client: PluginClientContext): () => void {
         id: `polish-grouping-reasoning-${suffix}`,
         query: { itemType: "reasoning" },
         transform({ item, phase }) {
-          // 裁定 1：流式思考完全交给 Paseo 原生处理；若同代有思考头退回流式，撤回登记并重算。
+          // 裁定 1：流式思考交回 Paseo 原生；仅当它是某个已登记思考头的严格前缀扩展时才撤回该头。
           if (phase === "streaming") {
-            revokeHeadsAndRecomputeIfNeeded("reasoning", null);
+            revokeReasoningHeadsByStrictPrefix(item.text);
             return undefined;
           }
-          // 建议 4：完成态空白思考与未命中思考统一返回 undefined 交给原生。
+          // 完成态空白思考与未命中思考统一返回 undefined 交给原生；若为已登记思考头的严格前缀扩展则撤回该头。
           const role = item.text.trim() ? currentManager.lookupReasoning(item.text) : null;
           if (!role) {
-            revokeHeadsAndRecomputeIfNeeded("reasoning", null);
+            revokeReasoningHeadsByStrictPrefix(item.text);
             return undefined;
           }
-          return applyMatchedRole("reasoning", null, role);
+          if (isContainerHeadRole(role)) {
+            recordReasoningHead(containerToken(role.agentId, role.key), item.text);
+            return roleToResult(role);
+          }
+          return renderNonHeadRole(role);
         },
       }),
     );
@@ -282,15 +316,26 @@ export function installGrouping(client: PluginClientContext): () => void {
           query: { itemType: "assistant_message" },
           transform({ item, phase }) {
             if (phase === "streaming" || !item.messageId) {
-              if (item.messageId) revokeHeadsAndRecomputeIfNeeded("assistant_message", item.messageId);
+              if (item.messageId) revokeAssistantHeadsBySameSegment(item.messageId, item.text);
               return undefined;
             }
             const result = currentManager.lookupAssistantMessage(item.messageId, item.text);
             if (result.status === "matched") {
-              return applyMatchedRole("assistant_message", item.messageId, result.role);
+              if (isContainerHeadRole(result.role)) {
+                recordAssistantHead(
+                  item.messageId,
+                  result.segmentKey,
+                  item.text,
+                  containerToken(result.role.agentId, result.role.key),
+                );
+                return roleToResult(result.role);
+              }
+              // 精确命中别的段时只检查自身段键，不撤回同 messageId 的其他有效回复段。
+              revokeAssistantSegmentHead(item.messageId, result.segmentKey);
+              return renderNonHeadRole(result.role);
             }
-            // 只在确实撤回了本代有效容器头登记时才触发重算；从未登记过的失配不反复预约重算。
-            revokeHeadsAndRecomputeIfNeeded("assistant_message", item.messageId);
+            // 未命中或失配时只撤回同 messageId 且同段（相等或前缀增长）的已登记头。
+            revokeAssistantHeadsBySameSegment(item.messageId, item.text);
             return undefined;
           },
         }),

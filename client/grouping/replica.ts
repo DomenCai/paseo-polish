@@ -41,8 +41,8 @@ const MAX_CATCH_UP_FETCHES = 5;
 const VIRTUAL_SEQ_BASE = 1_000_000_000;
 
 export type AssistantLookupResult =
-  | { status: "matched"; role: ItemRole }
-  | { status: "mismatch"; agentId: string; containerKeys: readonly string[] }
+  | { status: "matched"; role: ItemRole; segmentKey: string }
+  | { status: "mismatch" }
   | { status: "unmatched" };
 
 function readGroupingPrefs(): GroupingPreferences {
@@ -1152,32 +1152,29 @@ export class ReplicaManager {
     const exact = segments.filter((seg) => seg.text === text);
 
     if (exact.length === 1) {
-      return { status: "matched", role: exact[0]!.role };
+      return { status: "matched", role: exact[0]!.role, segmentKey: exact[0]!.segmentKey };
     }
     if (exact.length > 1) {
       const roles = exact.map((seg) => seg.role);
       if (allSameRole(roles)) {
-        return { status: "matched", role: roles[0]! };
+        return { status: "matched", role: roles[0]!, segmentKey: exact[0]!.segmentKey };
       }
       if (this.fullRecomputePass) {
         const cursorKey = `${agentId}\0${messageId}\0${textFingerprint(text)}`;
         const cursor = this.consumedAssistantByKey.get(cursorKey) ?? 0;
         if (cursor < exact.length) {
           this.consumedAssistantByKey.set(cursorKey, cursor + 1);
-          return { status: "matched", role: exact[cursor]!.role };
+          return {
+            status: "matched",
+            role: exact[cursor]!.role,
+            segmentKey: exact[cursor]!.segmentKey,
+          };
         }
       }
     }
 
-    // 副本里存在该 messageId 但与宿主原文不一致（或同文多段在非全量重算下无法唯一确定）：
-    // 返回关联的容器头 key，供上层不记入/撤销 displayedContainers 并安排重算。
-    const containerKeys: string[] = [];
-    for (const seg of segments) {
-      if (seg.role.kind === "turn_head") {
-        containerKeys.push(seg.role.key);
-      }
-    }
-    return { status: "mismatch", agentId, containerKeys };
+    // 副本里存在该 messageId 但与宿主原文不一致（或同文多段在非全量重算下无法唯一确定）。
+    return { status: "mismatch" };
   }
 }
 
