@@ -282,7 +282,7 @@ function segmentRange(
     if (item.type === "assistant_message") {
       const assistantPart: IntermediateAssistantPart = {
         kind: "assistant_message",
-        key: item.messageId ? `a:${item.messageId}` : `a:${entry.seqStart}`,
+        key: item.messageId ? `a:${item.messageId}:${entry.seqStart}` : `a:${entry.seqStart}`,
         text: item.text,
       };
       parts.push(assistantPart);
@@ -303,6 +303,7 @@ function findLastAssistantRange(slice: readonly IndexedEntry[]): { start: number
     const messageId = item.messageId;
     let start = index;
     if (messageId) {
+      // 只把紧邻的同 messageId 归为同一最后回复段；被工具隔开的同 ID 属于前置独立回复段。
       while (start > 0) {
         const prev = slice[start - 1]!.entry.item;
         if (prev.type !== "assistant_message" || prev.messageId !== messageId) break;
@@ -392,6 +393,12 @@ function sameFoldedTurn(a: FoldedTurn, b: FoldedTurn): boolean {
   return true;
 }
 
+function roleSignatureSuffix(role: ItemRole): string {
+  if (role.kind === "hidden") return `hidden:${role.containerKey}`;
+  if ("key" in role) return `${role.kind}:${role.key}`;
+  return role.kind;
+}
+
 /**
  * 纯函数编译整份时间线副本的分段模型。
  * 复杂度：O(N)，N 为当前副本窗口内的时间线条数；支持传入 previous 做结构共享复用未变化的行对象。
@@ -410,7 +417,7 @@ export function compileGroupingModel(input: {
   const turnsByKey = new Map<string, FoldedTurn>();
 
   const roleByCallId = new Map<string, ItemRole>();
-  const assistantByMessageId = new Map<string, AssistantRoleRecord>();
+  const assistantSegmentsByMessageId = new Map<string, AssistantRoleRecord[]>();
   const reasoningByFingerprint = new Map<string, ReasoningRoleEntry[]>();
   const signatureTokens: string[] = [];
 
@@ -418,7 +425,7 @@ export function compileGroupingModel(input: {
     const item = entry.item;
     if (item.type === "tool_call" && !isAgentMessagePrompt(item)) {
       roleByCallId.set(item.callId, role);
-      signatureTokens.push(`c:${item.callId}=${role.kind}:${"key" in role ? role.key : ""}`);
+      signatureTokens.push(`c:${item.callId}=${roleSignatureSuffix(role)}`);
     } else if (item.type === "reasoning") {
       // 按 item 引用缓存已完成思考的全文指纹，避免每次重编译重复哈希历史长思考。
       const fingerprint = cachedItemTextFingerprint(item);
@@ -430,15 +437,16 @@ export function compileGroupingModel(input: {
       const list = reasoningByFingerprint.get(fingerprint);
       if (list) list.push(record);
       else reasoningByFingerprint.set(fingerprint, [record]);
-      // 仅在非流式（已完成）时把指纹计入结构签名，保证副本补齐文本后能触发一次重算收进组。
       const fpPart = entry.streaming ? "streaming" : fingerprint;
-      signatureTokens.push(`r:${entry.seqStart}=${role.kind}:${"key" in role ? role.key : ""}:${fpPart}`);
+      signatureTokens.push(`r:${entry.seqStart}=${roleSignatureSuffix(role)}:${fpPart}`);
     } else if (item.type === "assistant_message" && item.messageId) {
-      // assistant_message 仅在具备精确 messageId 时登记角色与副本文本，隐藏前须与宿主原文完全一致。
-      assistantByMessageId.set(item.messageId, { role, text: item.text });
-      // 非 passthrough 回复附带文本指纹，保证缺口追平后能触发重算把暂留原生的回复收进轮次摘要。
+      // 被其他条目隔开的同 messageId 回复段各自独立登记，隐藏前须与对应段全文完全一致。
+      const segmentList = assistantSegmentsByMessageId.get(item.messageId) ?? [];
+      const segmentKey = `${item.messageId}#${segmentList.length}`;
+      segmentList.push({ segmentKey, role, text: item.text });
+      assistantSegmentsByMessageId.set(item.messageId, segmentList);
       const fpPart = role.kind === "passthrough" ? "" : `:${cachedItemTextFingerprint(item)}`;
-      signatureTokens.push(`m:${item.messageId}=${role.kind}:${"key" in role ? role.key : ""}${fpPart}`);
+      signatureTokens.push(`m:${segmentKey}=${roleSignatureSuffix(role)}${fpPart}`);
     }
   };
 
@@ -450,8 +458,7 @@ export function compileGroupingModel(input: {
     const activeTurn = isTurnStillActive(turn, isLastTurn, isAgentRunning);
     const lastReply = findLastAssistantRange(turn.entries);
 
-    // Codex 模式：已完成轮次把最后一条回复之前的非空白工作过程与中间回复折叠成唯一摘要行。
-    // 无 messageId 的中间回复保持原生，不能充当 turn_head 也不能被隐藏。
+    // Codex 模式：有可折叠条目的已完成轮次生成一个摘要；无 messageId 回复与空白思考不参与折叠。
     const canFoldTurn = prefs.turnFold === "codex" && !activeTurn && lastReply !== null && lastReply.start > 0;
     const foldableEntries: IndexedEntry[] = [];
     if (canFoldTurn) {
@@ -497,13 +504,8 @@ export function compileGroupingModel(input: {
             emittedTurnHead = true;
             registerRole(entry, { kind: "turn_head", agentId, key: foldedTurn.key });
           } else {
-            registerRole(entry, { kind: "hidden", agentId });
+            registerRole(entry, { kind: "hidden", agentId, containerKey: foldedTurn.key });
           }
-          continue;
-        }
-
-        if (item.type === "reasoning" && !item.text.trim()) {
-          registerRole(entry, { kind: "hidden", agentId });
           continue;
         }
 
@@ -517,7 +519,7 @@ export function compileGroupingModel(input: {
     // 非 Codex 折叠（Claude 模式 / 进行中轮次 / 无前置可折叠项）
     const segmented = segmentRange(agentId, turn.turnKey, turn.entries, prefs);
     const headRoleByEntry = new Map<TimelineEntry, ItemRole>();
-    const hiddenEntries = new Set<TimelineEntry>();
+    const hiddenContainerByEntry = new Map<TimelineEntry, string>();
 
     for (let p = 0; p < segmented.parts.length; p += 1) {
       const part = segmented.parts[p]!;
@@ -530,6 +532,7 @@ export function compileGroupingModel(input: {
       }
 
       const firstEntry = partEntryList[0]!;
+      let containerKey = part.key;
       if (part.kind === "work_group") {
         groupsByKey.set(part.key, part);
         headRoleByEntry.set(firstEntry, { kind: "group_head", agentId, key: part.key });
@@ -539,9 +542,10 @@ export function compileGroupingModel(input: {
       } else if (part.kind === "failed_tool") {
         failedByKey.set(part.key, part);
         headRoleByEntry.set(firstEntry, { kind: "failed_call", agentId, key: part.key });
+        containerKey = part.key;
       }
       for (let k = 1; k < partEntryList.length; k += 1) {
-        hiddenEntries.add(partEntryList[k]!);
+        hiddenContainerByEntry.set(partEntryList[k]!, containerKey);
       }
     }
 
@@ -551,12 +555,9 @@ export function compileGroupingModel(input: {
         registerRole(entry, headRole);
         continue;
       }
-      if (hiddenEntries.has(entry)) {
-        registerRole(entry, { kind: "hidden", agentId });
-        continue;
-      }
-      if (entry.item.type === "reasoning" && !entry.item.text.trim()) {
-        registerRole(entry, { kind: "hidden", agentId });
+      const containerKey = hiddenContainerByEntry.get(entry);
+      if (containerKey !== undefined) {
+        registerRole(entry, { kind: "hidden", agentId, containerKey });
       }
     }
   }
@@ -587,7 +588,7 @@ export function compileGroupingModel(input: {
     failedByKey,
     turnsByKey,
     roleByCallId,
-    assistantByMessageId,
+    assistantSegmentsByMessageId,
     reasoningByFingerprint,
     structuralSignature: signatureTokens.join(";"),
   };

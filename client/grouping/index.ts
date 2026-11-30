@@ -15,7 +15,6 @@ import {
 import { clearGroupingMemory } from "./expansion";
 import { isAgentMessagePrompt } from "./model";
 import { ReplicaManager, setActiveReplicaManager } from "./replica";
-import { textFingerprint } from "./summary";
 import type { ItemRole } from "./types";
 
 const RECOMPUTE_THROTTLE_MS = 80;
@@ -27,6 +26,10 @@ const KIND_TURN_SUMMARY = "polish-turn-summary";
 
 function toJsonData(value: unknown): JsonValue {
   return value as JsonValue;
+}
+
+function containerToken(agentId: string, key: string): string {
+  return `${agentId}\0${key}`;
 }
 
 function roleToResult(role: ItemRole): PluginTimelineTransformResult | undefined {
@@ -103,8 +106,28 @@ export function installGrouping(client: PluginClientContext): () => void {
     const currentManager = manager;
     if (!installed || !currentManager) return;
 
-    // 标记接下来由宿主触发的同步遍历为全量重算，允许相同文本在全量遍历内按顺序游标消费。
+    // 标记接下来由宿主触发的同步遍历为全量重算，允许同文多段在全量遍历内按顺序游标消费。
     currentManager.beginFullRecomputePass();
+
+    // 裁定 3：每代 transformer 维护独立的“已成功显示容器键”集合。
+    // 容器头校验通过并返回插件行时记入集合；成员只有在其容器键已在集合中时才返回 []，否则返回 undefined 保留原生。
+    const displayedContainers = new Set<string>();
+
+    const applyRole = (role: ItemRole): PluginTimelineTransformResult | undefined => {
+      if (role.kind === "hidden") {
+        return displayedContainers.has(containerToken(role.agentId, role.containerKey))
+          ? { items: [] }
+          : undefined;
+      }
+      if (
+        role.kind === "group_head" ||
+        role.kind === "thinking_head" ||
+        role.kind === "turn_head"
+      ) {
+        displayedContainers.add(containerToken(role.agentId, role.key));
+      }
+      return roleToResult(role);
+    };
 
     // 使用交替代 ID：先注册新代再移除旧代，避免重算瞬间退回原生行造成闪烁。
     generation = generation === "a" ? "b" : "a";
@@ -118,10 +141,9 @@ export function installGrouping(client: PluginClientContext): () => void {
         transform({ item }) {
           if (isAgentMessagePrompt(item)) return undefined;
           const role = currentManager.lookupToolCall(item);
-          if (role) return roleToResult(role);
+          if (role) return applyRole(role);
 
-          // 确认不了归属时一律降级为单条插件行（绝不盲目隐藏或跨 agent 吸收），
-          // 挂载后由 renderer 拿到 agentId 建立副本并收敛。
+          // 仅对未建副本的 tool_call 输出降级插件行，供 renderer 拿到 agentId 初始化副本。
           const activePrefs = getPreferences();
           if (activePrefs.surfaceFailures && item.status === "failed") {
             return {
@@ -162,50 +184,19 @@ export function installGrouping(client: PluginClientContext): () => void {
         id: `polish-grouping-reasoning-${suffix}`,
         query: { itemType: "reasoning" },
         transform({ item, phase }) {
-          // 裁定 1：流式思考（含空白文本）完全交给 Paseo 原生处理，不查副本、不出降级行、不隐藏。
+          // 裁定 1：流式思考（含空白文本）完全交给 Paseo 原生处理。
           if (phase === "streaming") return undefined;
           if (!item.text.trim()) return { items: [] };
           const role = currentManager.lookupReasoning(item.text);
-          if (role) return roleToResult(role);
-
-          const fallbackKey = `t-fb:${textFingerprint(item.text)}`;
-          const activePrefs = getPreferences();
-          if (activePrefs.thinking === "separate") {
-            return {
-              items: [
-                {
-                  type: "plugin",
-                  id: fallbackKey,
-                  kind: KIND_THINKING,
-                  version: 1,
-                  data: {
-                    groupKey: fallbackKey,
-                    fallbackText: item.text.trim(),
-                  },
-                },
-              ],
-            };
-          }
-          return {
-            items: [
-              {
-                type: "plugin",
-                id: fallbackKey,
-                kind: KIND_WORK_GROUP,
-                version: 1,
-                data: {
-                  groupKey: fallbackKey,
-                  fallbackReasoning: item.text.trim(),
-                },
-              },
-            ],
-          };
+          // 必修 2：完成态思考未命中副本时直接返回 undefined 交给原生，不出降级插件行。
+          if (!role) return undefined;
+          return applyRole(role);
         },
       }),
     );
 
     // 仅在 turnFold=codex 时接入 assistant_message，Claude 模式完全零侵入。
-    // 裁定 2：只在 messageId 精确命中唯一副本且副本文本 === 宿主原文时介入，否则保留原生行。
+    // 裁定 2 + 裁定 3：按 messageId 与段全文精确校验；校验失败不记入（或撤销）容器头并安排重算。
     if (prefs.turnFold === "codex") {
       nextCleanups.push(
         client.addTimelineTransformer({
@@ -213,9 +204,18 @@ export function installGrouping(client: PluginClientContext): () => void {
           query: { itemType: "assistant_message" },
           transform({ item, phase }) {
             if (phase === "streaming" || !item.messageId) return undefined;
-            const role = currentManager.lookupAssistantMessage(item.messageId, item.text);
-            if (!role) return undefined;
-            return roleToResult(role);
+            const result = currentManager.lookupAssistantMessage(item.messageId, item.text);
+            if (result.status === "matched") {
+              return applyRole(result.role);
+            }
+            if (result.status === "mismatch" && result.containerKeys.length > 0) {
+              // 容器头校验失败（含同代 item 更新导致失效）：撤回登记并安排节流重算，防止成员被错误隐藏。
+              for (const key of result.containerKeys) {
+                displayedContainers.delete(containerToken(result.agentId, key));
+              }
+              scheduleRecompute();
+            }
+            return undefined;
           },
         }),
       );

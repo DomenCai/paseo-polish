@@ -98,7 +98,7 @@ export type ItemRole =
   | { kind: "thinking_head"; agentId: string; key: string }
   | { kind: "failed_call"; agentId: string; key: string }
   | { kind: "turn_head"; agentId: string; key: string }
-  | { kind: "hidden"; agentId: string }
+  | { kind: "hidden"; agentId: string; containerKey: string }
   | { kind: "passthrough"; agentId: string };
 
 export interface ReasoningRoleEntry {
@@ -108,6 +108,7 @@ export interface ReasoningRoleEntry {
 }
 
 export interface AssistantRoleRecord {
+  segmentKey: string;
   role: ItemRole;
   text: string;
 }
@@ -118,7 +119,8 @@ export interface CompiledGroupingModel {
   failedByKey: ReadonlyMap<string, FailedToolRow>;
   turnsByKey: ReadonlyMap<string, FoldedTurn>;
   roleByCallId: ReadonlyMap<string, ItemRole>;
-  assistantByMessageId: ReadonlyMap<string, AssistantRoleRecord>;
+  /** 按 messageId 分组的回复段列表：被其他条目隔开的同 ID 段各自独立成项。 */
+  assistantSegmentsByMessageId: ReadonlyMap<string, readonly AssistantRoleRecord[]>;
   reasoningByFingerprint: ReadonlyMap<string, readonly ReasoningRoleEntry[]>;
   /** 仅编码会影响 transformer 产出的结构签名，用于决定是否需要触发宿主重算。 */
   structuralSignature: string;

@@ -23,11 +23,11 @@
    - `APP/plugins/timeline/projection.ts:126` 用 `items.flatMap(...)` 收集结果；返回 `{ items: [] }` 的源条目会直接从 `historyRows` / `head` 中剔除，后续 `layoutStream` 与 `getGapBetweenStreamItems` 完全看不到它，确认 **不占位、无间距**（视觉待界面确认）。
 3. **副本对齐与严格归属判定**：
    - 关键约束：`transform({ item, phase })` **不传 `agentId`**，只有 renderer 的 props 带 `agentId`。
-   - **硬性不变量**：只有明确确认归属且内容一致时才允许返回 `{ items: [] }` 或替换原行；否则降级或保留原生行。
-     - `tool_call`：仅在 `callId` 精确命中唯一副本时介入。
-     - `assistant_message`：仅在 `turnFold=codex`、具备 `messageId` 命中唯一副本**且副本文本与宿主 `item.text` 完全一致（`===`）**时介入；不一致或无 `messageId` 一律返回 `undefined` 保留原生。
-     - `reasoning`：**`phase==="streaming"`（含空白文本）一律返回 `undefined` 交给 Paseo 原生处理**，不查副本、不出降级行、不隐藏；仅 `phase==="complete"` 时按副本文本 `=== item.text` 精确匹配，多处命中或角色不一致（非全量重算）不隐藏。
-   - **引导机制**：未建副本的会话通过首条降级插件行挂载拿到 `agentId` 建立副本；完成态降级行收敛为正式行时，仅在副本中由全文哈希或 `callId` 唯一确定同一正式条目时，才把用户点过的展开状态按点击先后序号迁移到正式键（始终以最近一次点击为准）。向上翻深历史时，降级行随 `oldestSeq` 推进按游标持续向前补齐直到命中或达到 25 页上限。
+   - **硬性不变量**：只有明确确认归属、内容一致、且所属容器头已在本代 transformer 中成功显示时才允许返回 `{ items: [] }`；否则保留原生行。
+     - `tool_call`：仅在 `callId` 精确命中唯一副本时介入（未建副本时输出降级插件行用于拿 `agentId` 初始化副本）；命中 `hidden` 时仅当其容器头已在本代显示才返回 `[]`，否则返回 `undefined` 保留原生。
+     - `assistant_message`：仅在 `turnFold=codex`、具备 `messageId` 并精确命中对应段且副本文本 `=== item.text` 时介入（被其他条目隔开的同 ID 回复段各自独立）；校验失败返回 `undefined` 保留原生，若其为容器头则撤回登记并安排节流重算。
+     - `reasoning`：`phase==="streaming"`（含空白文本）一律返回 `undefined` 交给 Paseo 原生处理；`phase==="complete"` 仅在副本文本 `=== item.text` 且唯一确定时介入，未命中直接返回 `undefined` 交给原生。
+   - **引导机制**：未建副本的会话通过首条未命中 `tool_call` 降级插件行挂载拿到 `agentId` 建立副本；工作组降级行（`g:<callId>`）收敛为正式行时，将用户点过的展开状态按点击先后序号迁移到正式键（始终以最近一次点击为准）。向上翻深历史时，降级行随 `oldestSeq` 推进按游标持续向前补齐直到命中或达到 25 页上限。
 4. **实时跳动**：
    - 宿主订阅与插件 `timeline.subscribe` 并行到达，新调用可能早几毫秒进入 transformer。
    - 为避免在切会话或多 agent 并发时把 B 会话的首条调用误吸收到 A，不做跨 agent 乐观吸收；新调用先于副本到达时会短暂单独成行，待 `timeline.subscribe` 落位并经 80ms 节流重算后并入工作组（已在设置页提示该已知代价）。
@@ -42,7 +42,7 @@
 - `types.ts`：时间线副本条目、工作组、独立思考段、独立失败行、折叠轮次及行级订阅状态类型。
 - `replica.ts`：按 `agentId` 单例的时间线副本（`AgentReplica`）与严格归属查询管理器（`ReplicaManager`）。
   - 引用计数与去重：该 agent 有任意插件行挂载时持有，全部卸载后延迟 5s 释放；同一 agent、同一 epoch 只保留一个在途尾拉请求（首屏 20 行同时挂载只发 1 次尾拉）；`disposeAll()` 之后丢弃所有晚到响应、不再发任何请求或新建订阅。
-  - 并发与一致性：`tailRequestId` + `epochGeneration` 单调计数器确保 `replacement` 不会被旧尾拉覆盖；副本内同一 `messageId` 只保留一条条目，尾页与实时片段交接（含重叠或刚好相邻交接）时按连续 `liveChunks` 无损拼成一条；遇 seq 缺口无法拼出连续文本时保留尾页与较新片段并触发追赶尾拉（最多 5 次），追平前因副本文本与宿主 `item.text` 不一致而自动保留原生原文；请求失败记录 `console.warn` 并按指数退避（最多 3 次）重试。
+  - 并发与一致性：`tailRequestId` + `epochGeneration` 单调计数器确保 `replacement` 不会被旧尾拉覆盖；相邻的同 `messageId` 片段（含尾页与实时片段重叠或刚好相邻交接）按连续 `liveChunks` 无损合并，被其他条目隔开的同 ID 回复段各自独立成条；无论尾页合并还是纯实时流出现 seq 缺口，均保留已有片段并复用单在途请求发起追赶尾拉（最多 5 次），追平前由原文一致校验与容器门禁保证原文与成员不被隐藏；请求失败记录 `console.warn` 并按指数退避（最多 3 次）重试。
   - 深历史连续补齐：`oldestSeq` 变化驱动未命中降级行按游标持续 `direction: "before"` 补齐（上限 25 页）。
   - 按行订阅（`useReplicaRow`）：按 `(kind, key)` 独立注册监听，配合 `model.ts` 结构共享，仅通知实际发生变化的行。
 - `model.ts`：纯函数分段引擎（`compileGroupingModel`）。
@@ -60,7 +60,10 @@
 
 ### 复杂度与长会话实测
 
-- **实时工具/流式更新**：副本通过 `indexByCallId` / `indexByMessageId` 实现 $O(1)$ 原地更新，文本 chunk 尾部追加 $O(1)$；每次更新后 `compileGroupingModel` 执行单遍线性扫描 $O(W)$（$W$ 为当前副本已拉取条数，首屏 `limit=150`）并做结构共享复用未变更行。
+- **实时更新**：
+  - `tool_call` 按 `indexByCallId` 查表原地更新为 $O(1)$；
+  - 实时流式文本按 seq 缓冲合并（`appendUniqueChunk`）对单条内尚未合并的 chunk 列表做去重与排序，复杂度为 $O(k \log k)$（$k$ 为单条实时流式收到的 chunk 数，每次尾页合并后重置）；
+  - 每次更新后 `compileGroupingModel` 执行单遍线性扫描 $O(W)$（$W$ 为当前副本已拉取条数，首屏 `limit=150`）并做结构共享复用未变更行。
 - **文本指纹与长度成本**：已完成思考与需要折叠的回复按 `item` 对象引用在 `WeakMap` 中缓存全文双 32 位哈希指纹（`cachedItemTextFingerprint`）。单条首次计算耗时 $O(L)$（$L$ 为该条文本字符长度），后续条目引用不变时为 $O(1)$；transformer 对完成态思考查表时对传入 `item.text` 计算一次 $O(L)$ 哈希并做 $O(L)$ 全文相等校验（宿主已对未变 `StreamItem` 缓存 transformer 输出，仅在首次或重算时执行）。
 - **逐字流式压测结果**（730 条长会话：600 个工具调用 + 100 段思考 + 10 轮，20 个工作组同时订阅，连续 100 次流式输出更新）：
   - 单次更新平均耗时：`0.22ms/tick`；
@@ -73,7 +76,7 @@
 - 每个打开的会话会额外拉取一次时间线（首屏 150 条）并保持实时订阅；不会扫描未打开的其他会话。
 - 新工具调用先于插件订阅到达时，可能短暂单独成行再收进工作组。
 - 流式思考完成前以 Paseo 原生思考行显示，完成后再按全文精确匹配收进组或显示为独立 Thought 行。
-- 完全没有工具调用和非空思考的纯回复会话没有插件行可获取 `agentId`，因此不会建立副本，Codex 折叠在该会话里不生效、回复原样显示。
+- 完全没有工具调用的纯回复/纯思考会话没有未命中 `tool_call` 降级行可获取 `agentId`，因此不会建立副本，Codex 折叠与思考分组在该会话里不生效、保持原生显示。
 - 剩余极小概率风险：当两个会话出现完全相同的完成态思考文本且其中一个尚未建立副本时，该条完成态思考可能按已建副本会话的角色处理。
 - 深历史分页单次打开最多连续向前补拉 25 页（约 5000 条），更早的历史行保持单条降级显示，不影响继续浏览。
 - 被收起的组成员、思考和 Codex 模式被折叠的中间回复，原生 Ctrl+F 搜不到。

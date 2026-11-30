@@ -31,13 +31,11 @@ import { ToolDetailView } from "./tool-detail";
 export const workGroupDataSchema = z.object({
   groupKey: z.string(),
   fallbackCall: z.record(z.string(), z.unknown()).optional(),
-  fallbackReasoning: z.string().optional(),
 });
 export type WorkGroupRowData = z.output<typeof workGroupDataSchema>;
 
 export const thinkingRowDataSchema = z.object({
   groupKey: z.string(),
-  fallbackText: z.string().optional(),
 });
 export type ThinkingRowData = z.output<typeof thinkingRowDataSchema>;
 
@@ -726,20 +724,6 @@ export function WorkGroupRenderer({
     );
   }
 
-  if (item.data.fallbackReasoning) {
-    const fallbackThinking: ThinkingGroup = {
-      kind: "thinking",
-      key: item.data.groupKey,
-      turnKey: "",
-      combinedText: item.data.fallbackReasoning,
-      streaming: false,
-      durationMs: null,
-    };
-    return (
-      <ThinkingBlock agentId={agentId} group={fallbackThinking} theme={theme} tokens={tokens} />
-    );
-  }
-
   return null;
 }
 
@@ -757,23 +741,9 @@ export function ThinkingRenderer({
     getActiveReplicaManager()?.get(agentId)?.requestOlderHistory();
   }, [agentId, group, state.hasOlder, state.oldestSeq, state.ready]);
 
-  if (group) {
-    return <ThinkingBlock agentId={agentId} group={group} theme={theme} tokens={tokens} />;
-  }
+  if (!group) return null;
 
-  if (item.data.fallbackText) {
-    const fallbackGroup: ThinkingGroup = {
-      kind: "thinking",
-      key: item.data.groupKey,
-      turnKey: "",
-      combinedText: item.data.fallbackText,
-      streaming: false,
-      durationMs: null,
-    };
-    return <ThinkingBlock agentId={agentId} group={fallbackGroup} theme={theme} tokens={tokens} />;
-  }
-
-  return null;
+  return <ThinkingBlock agentId={agentId} group={group} theme={theme} tokens={tokens} />;
 }
 
 export function FailedToolRenderer({
