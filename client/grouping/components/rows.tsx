@@ -94,7 +94,7 @@ function summaryHitSlop(compact: boolean, tokens: SkeletonTokens) {
 }
 
 function memberHitSlop(compact: boolean, tokens: SkeletonTokens) {
-  return rowHitSlop(compact, Math.max(24, tokens.workRowHeight - 2), MEMBER_ROW_MIN_CONTENT);
+  return rowHitSlop(compact, tokens.memberRowHeight, MEMBER_ROW_MIN_CONTENT);
 }
 
 // --- 成员行（第二层 + 第三层详情） -----------------------------------------
@@ -144,7 +144,7 @@ function MemberToolRow({
         style={[
           styles.memberHeader,
           {
-            minHeight: Math.max(24, tokens.workRowHeight - 2),
+            minHeight: tokens.memberRowHeight,
             borderRadius: Math.max(6, tokens.controlRadius - 2),
             backgroundColor: hovered ? theme.colors.surface1 : "transparent",
           },
@@ -251,7 +251,7 @@ function MemberReasoningRow({
         style={[
           styles.memberHeader,
           {
-            minHeight: Math.max(24, tokens.workRowHeight - 2),
+            minHeight: tokens.memberRowHeight,
             borderRadius: Math.max(6, tokens.controlRadius - 2),
             backgroundColor: hovered ? theme.colors.surface1 : "transparent",
           },

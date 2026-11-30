@@ -20,6 +20,8 @@ export interface SkeletonTokens {
   controlRadius: number;
   /** 工作行（工具组、思考、单条工具）的行高（px）。 */
   workRowHeight: number;
+  /** 展开后组内成员行（单条工具、组内思考）的行高（px）。对照 Claude app 展开列表，比组头略松。 */
+  memberRowHeight: number;
   /** 区域是否用细线分隔（T3）还是靠明暗与留白（Claude）。 */
   hairlineDividers: boolean;
 }
@@ -41,7 +43,8 @@ export const SKELETON_TOKENS: Record<Preferences["skeleton"], SkeletonTokens> = 
     bubbleRadius: 12,
     bubblePaddingVertical: 10,
     controlRadius: 8,
-    workRowHeight: 26,
+    workRowHeight: 28,
+    memberRowHeight: 30,
     hairlineDividers: true,
   },
   claude: {
@@ -51,7 +54,8 @@ export const SKELETON_TOKENS: Record<Preferences["skeleton"], SkeletonTokens> = 
     bubbleRadius: 18,
     bubblePaddingVertical: 12,
     controlRadius: 10,
-    workRowHeight: 28,
+    workRowHeight: 32,
+    memberRowHeight: 34,
     hairlineDividers: false,
   },
 };
