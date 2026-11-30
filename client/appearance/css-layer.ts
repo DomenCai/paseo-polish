@@ -1,0 +1,428 @@
+import type { Preferences } from "../../shared/preferences";
+import { SKELETON_TOKENS } from "../look/tokens";
+
+const STYLE_ID = "polish-css";
+const SCHEME_ATTR = "data-polish-scheme";
+
+type Scheme = "dark" | "light";
+
+// tsconfig 不包含 DOM lib（插件同时面向 iOS / Android / Web），这里声明最小所需 DOM 形状。
+interface MinimalStyleDeclaration {
+  backgroundColor: string;
+  getPropertyValue(name: string): string;
+}
+interface MinimalElement {
+  id?: string;
+  textContent: string | null;
+  firstElementChild: MinimalElement | null;
+  setAttribute(name: string, value: string): void;
+  removeAttribute(name: string): void;
+  appendChild(child: MinimalElement): void;
+  remove(): void;
+}
+interface MinimalDocument {
+  documentElement: MinimalElement;
+  head: MinimalElement;
+  body: MinimalElement | null;
+  getElementById(id: string): MinimalElement | null;
+  createElement(tag: string): MinimalElement;
+}
+interface MinimalMediaQueryList {
+  matches: boolean;
+  addEventListener(type: "change", listener: () => void): void;
+  removeEventListener(type: "change", listener: () => void): void;
+}
+interface MinimalObserver {
+  observe(target: MinimalElement, options: Record<string, boolean | string[]>): void;
+  disconnect(): void;
+}
+interface WebGlobals {
+  document?: MinimalDocument;
+  getComputedStyle?: (el: MinimalElement) => MinimalStyleDeclaration;
+  matchMedia?: (query: string) => MinimalMediaQueryList;
+  MutationObserver?: new (callback: () => void) => MinimalObserver;
+  requestAnimationFrame?: (cb: () => void) => number;
+  cancelAnimationFrame?: (id: number) => void;
+}
+
+function getWebGlobals(): WebGlobals {
+  return globalThis as unknown as WebGlobals;
+}
+
+function parseRgbChannels(color: string): [number, number, number, number] | null {
+  const trimmed = color.trim();
+  if (!trimmed || trimmed === "transparent") return null;
+
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(trimmed);
+  if (hex) {
+    const raw = hex[1];
+    const full = raw.length === 3 ? `${raw[0]}${raw[0]}${raw[1]}${raw[1]}${raw[2]}${raw[2]}` : raw;
+    return [
+      Number.parseInt(full.slice(0, 2), 16) / 255,
+      Number.parseInt(full.slice(2, 4), 16) / 255,
+      Number.parseInt(full.slice(4, 6), 16) / 255,
+      1,
+    ];
+  }
+
+  const rgb = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)$/i.exec(
+    trimmed,
+  );
+  if (!rgb) return null;
+  return [
+    Number(rgb[1]) / 255,
+    Number(rgb[2]) / 255,
+    Number(rgb[3]) / 255,
+    rgb[4] === undefined ? 1 : Number(rgb[4]),
+  ];
+}
+
+function isDarkColor(color: string): boolean | null {
+  const rgba = parseRgbChannels(color);
+  if (!rgba || rgba[3] < 0.05) return null;
+  const toLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  const luminance = 0.2126 * toLinear(rgba[0]) + 0.7152 * toLinear(rgba[1]) + 0.0722 * toLinear(rgba[2]);
+  return luminance < 0.35;
+}
+
+function detectScheme(g: WebGlobals): Scheme {
+  const doc = g.document;
+  if (doc && g.getComputedStyle) {
+    const rootStyle = g.getComputedStyle(doc.documentElement);
+    for (const prop of ["--colors-surface0", "--colors-background"]) {
+      const dark = isDarkColor(rootStyle.getPropertyValue(prop));
+      if (dark !== null) return dark ? "dark" : "light";
+    }
+
+    const rootEl = doc.getElementById("root");
+    const candidates = [doc.body, rootEl, rootEl?.firstElementChild ?? null];
+    for (const el of candidates) {
+      if (!el) continue;
+      const dark = isDarkColor(g.getComputedStyle(el).backgroundColor);
+      if (dark !== null) return dark ? "dark" : "light";
+    }
+  }
+  return g.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+function buildCss(skeleton: Preferences["skeleton"]): string {
+  const t = SKELETON_TOKENS[skeleton];
+  const isClaude = skeleton === "claude";
+
+  // 输入框：核对 ComposerDock 源码后确认桌面端输入栏与消息列表垂直并排，消息不从下方滚过，故不加毛玻璃。
+  const composerPadding = isClaude ? "14px 16px 12px" : "12px 14px 10px";
+  const composerShadowDark = isClaude
+    ? "inset 0 1px 0 rgb(255 255 255 / 5%), 0 14px 36px -14px rgb(0 0 0 / 60%)"
+    : "inset 0 1px 0 rgb(255 255 255 / 6%), 0 14px 32px -18px rgb(0 0 0 / 75%)";
+  const composerShadowLight = isClaude
+    ? "inset 0 1px 0 rgb(255 255 255 / 80%), 0 6px 24px -6px rgb(0 0 0 / 8%), 0 1px 3px rgb(0 0 0 / 4%)"
+    : "inset 0 1px 0 rgb(255 255 255 / 70%), 0 2px 6px rgb(0 0 0 / 6%)";
+  const composerBorderDark = isClaude ? "rgb(255 255 255 / 7%)" : "rgb(255 255 255 / 9%)";
+  const composerBorderLight = isClaude ? "rgb(0 0 0 / 7%)" : "rgb(0 0 0 / 10%)";
+
+  const bubblePaddingX = isClaude ? 16 : 14;
+  const bubbleBorderDark = isClaude ? "transparent" : "rgb(255 255 255 / 7%)";
+  const bubbleBorderLight = isClaude ? "transparent" : "rgb(0 0 0 / 6%)";
+
+  const dividerDark = t.hairlineDividers ? "rgb(255 255 255 / 8%)" : "rgb(255 255 255 / 4%)";
+  const dividerLight = t.hairlineDividers ? "rgb(0 0 0 / 8%)" : "rgb(0 0 0 / 4%)";
+  const internalDividerDark = t.hairlineDividers ? "rgb(255 255 255 / 7%)" : "transparent";
+  const internalDividerLight = t.hairlineDividers ? "rgb(0 0 0 / 7%)" : "transparent";
+
+  // Claude 骨架正文衬线体：特异性 (1, 6+, 1) 压过 Paseo 全局字体锁 (1, 2, 0)，同时排除代码与等宽区域。
+  const serifRule = t.bodyFontFamily
+    ? `
+#root [data-testid="assistant-message"] :is(p, li, blockquote, h1, h2, h3, h4, h5, h6, span, div):not([data-pmono]):not([data-pmono] *):not(code):not(code *):not(pre):not(pre *):not([data-paseo-markdown-tag="code"]):not([data-paseo-markdown-tag="pre"]):not([data-paseo-markdown-tag="pre"] *) {
+  font-family: ${t.bodyFontFamily};
+  letter-spacing: 0.005em;
+}
+`
+    : "";
+
+  const workRows = `:is([data-testid="tool-call-group"], [data-testid="tool-call-badge"], [data-testid="turn-summary"])`;
+
+  return `
+/* Polish 桌面样式层（${skeleton} 骨架）。仅使用装饰属性与 data-testid/data-* 选择器。 */
+
+html[${SCHEME_ATTR}="dark"] {
+  --polish-border-subtle: rgb(255 255 255 / 8%);
+  --polish-border-focus: rgb(255 255 255 / 16%);
+  --polish-row-hover: rgb(255 255 255 / 4.5%);
+  --polish-fg-bright: var(--colors-foreground, #f3f4f6);
+  --polish-code-border: rgb(255 255 255 / 7%);
+  --polish-inline-code-bg: color-mix(in srgb, var(--colors-surface2, #232328) 88%, var(--colors-foreground, #ffffff) 6%);
+  --polish-code-block-bg: color-mix(in srgb, var(--colors-surface2, #1f1f24) 84%, var(--colors-surface0, #09090b));
+  --polish-composer-border: ${composerBorderDark};
+  --polish-composer-shadow: ${composerShadowDark};
+  --polish-bubble-border: ${bubbleBorderDark};
+  --polish-divider: ${dividerDark};
+  --polish-internal-divider: ${internalDividerDark};
+  --polish-scrollbar: rgb(255 255 255 / 11%);
+  --polish-scrollbar-hover: rgb(255 255 255 / 22%);
+}
+
+html[${SCHEME_ATTR}="light"] {
+  --polish-border-subtle: rgb(0 0 0 / 8%);
+  --polish-border-focus: rgb(0 0 0 / 16%);
+  --polish-row-hover: rgb(0 0 0 / 3.5%);
+  --polish-fg-bright: var(--colors-foreground, #14151a);
+  --polish-code-border: rgb(0 0 0 / 7%);
+  --polish-inline-code-bg: color-mix(in srgb, var(--colors-surface2, #ebedf0) 86%, var(--colors-surface0, #f7f7f8));
+  --polish-code-block-bg: color-mix(in srgb, var(--colors-surface2, #ebedf0) 80%, var(--colors-surface0, #ffffff));
+  --polish-composer-border: ${composerBorderLight};
+  --polish-composer-shadow: ${composerShadowLight};
+  --polish-bubble-border: ${bubbleBorderLight};
+  --polish-divider: ${dividerLight};
+  --polish-internal-divider: ${internalDividerLight};
+  --polish-scrollbar: rgb(0 0 0 / 13%);
+  --polish-scrollbar-hover: rgb(0 0 0 / 26%);
+}
+
+/* 1. 输入框（避开全屏模式） */
+[data-testid="message-input-root"] > div:not([data-testid="composer-fullscreen"]) > div:first-child > div:first-child {
+  border-radius: ${t.composerRadius}px !important;
+  border-color: var(--polish-composer-border) !important;
+  box-shadow: var(--polish-composer-shadow) !important;
+  padding: ${composerPadding} !important;
+  transition: border-color 180ms ease, box-shadow 180ms ease !important;
+}
+
+[data-testid="message-input-root"] > div:not([data-testid="composer-fullscreen"]) > div:first-child > div:first-child:focus-within {
+  border-color: var(--polish-border-focus) !important;
+}
+
+/* 2. 用户消息气泡：去掉右上 2px 尖角，按骨架设圆角与内边距 */
+[data-testid="user-message"] > div > div:not([data-testid="user-message-trailing-row"]):has([data-message-text]),
+[data-testid="user-message"] > div > div:not([data-testid="user-message-trailing-row"]):has(img) {
+  border-radius: ${t.bubbleRadius}px !important;
+  border-top-right-radius: ${t.bubbleRadius}px !important;
+  padding: ${t.bubblePaddingVertical}px ${bubblePaddingX}px !important;
+  border: 1px solid var(--polish-bubble-border) !important;
+}
+
+/* 3. 回复正文排版 */
+[data-testid="assistant-message"] :is(p, li, blockquote) {
+  line-height: ${t.bodyLineHeight} !important;
+}
+${serifRule}
+/* 4. 代码块与行内代码 */
+[data-testid="assistant-message"] [data-paseo-markdown-tag="pre"] {
+  border-radius: ${t.controlRadius + 2}px !important;
+  border: 1px solid var(--polish-code-border) !important;
+  background-color: var(--polish-code-block-bg) !important;
+  line-height: 1.55 !important;
+}
+
+[data-testid="assistant-message"] :is(code, [data-paseo-markdown-tag="code"]):not([data-paseo-markdown-tag="pre"] *):not(pre *) {
+  border-radius: 5px !important;
+  border: 1px solid var(--polish-code-border) !important;
+  background-color: var(--polish-inline-code-bg) !important;
+  padding: 1px 5px !important;
+}
+
+/* 5. 原生工具组行、单条工具行、折叠轮次摘要行：Claude 式灰字行 */
+${workRows} > div:first-child {
+  border-radius: ${t.controlRadius}px !important;
+  transition: background-color 150ms ease, border-color 150ms ease !important;
+}
+
+${workRows} > div:first-child:hover {
+  background-color: var(--polish-row-hover) !important;
+}
+
+/* 收起左侧 22px 图标槽（仅当该子节点确含 SVG 图标时生效，结构变化自动退回原生） */
+${workRows} > div:first-child > div:first-child > div:first-child:has(svg) {
+  max-width: 0 !important;
+  margin-right: 0 !important;
+  opacity: 0 !important;
+  overflow: hidden !important;
+  pointer-events: none !important;
+}
+
+/* 末尾补 ›，展开时旋 90°；挂在 labelRow 末尾以便紧贴文案且不影响 shimmer */
+${workRows} > div:first-child > [role="button"] > div:last-child::after {
+  content: "›";
+  margin-left: 6px;
+  opacity: 0.5;
+  font-size: 1.05em;
+  line-height: 1;
+  transition: opacity 150ms ease, transform 150ms ease;
+}
+
+${workRows} > div:first-child > [role="button"]:hover > div:last-child::after {
+  opacity: 0.9;
+}
+
+${workRows} > div:first-child > [role="button"][aria-expanded="true"] > div:last-child::after {
+  transform: rotate(90deg);
+  opacity: 0.85;
+}
+
+/* hover 时文字变亮，排除运行中 shimmer 覆盖层 */
+${workRows} > div:first-child:hover :is(div, span):not([style*="paseo-toolcall-shimmer"]) {
+  color: var(--polish-fg-bright);
+  transition: color 150ms ease;
+}
+
+/* 展开的详情框边框与圆角 */
+${workRows} > div:nth-child(2) {
+  border-color: var(--polish-border-subtle) !important;
+  border-bottom-left-radius: ${t.controlRadius}px !important;
+  border-bottom-right-radius: ${t.controlRadius}px !important;
+}
+
+/* 6. 侧边栏分隔线与行过渡 */
+div:has(> [data-testid="left-sidebar-resize-handle"]) {
+  border-right-color: var(--polish-divider) !important;
+}
+
+[data-testid="workspace-explorer-sidebar"] {
+  border-left-color: var(--polish-divider) !important;
+}
+
+[data-testid="sidebar-nav-separator"],
+[data-testid="sidebar-footer-separator"] {
+  border-bottom-color: var(--polish-internal-divider) !important;
+}
+
+[data-testid^="sidebar-workspace-row-"] {
+  border-radius: ${t.controlRadius}px !important;
+  transition: background-color 140ms ease !important;
+}
+
+/* 7. 全局细滚动条 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--polish-scrollbar) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+  background: transparent;
+}
+
+*::-webkit-scrollbar-track,
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  border: 1.5px solid transparent;
+  border-radius: 999px;
+  background: var(--polish-scrollbar);
+  background-clip: content-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--polish-scrollbar-hover);
+  background-clip: content-box;
+}
+
+[data-overlay-scrollbar="true"]::-webkit-scrollbar {
+  display: none;
+}
+`;
+}
+
+export interface CssLayerController {
+  sync(prefs: Pick<Preferences, "skeleton" | "cssLayer">): void;
+  dispose(): void;
+}
+
+export function createCssLayer(): CssLayerController {
+  const g = getWebGlobals();
+  const doc = g.document;
+  if (!doc) {
+    return { sync() {}, dispose() {} };
+  }
+
+  let active = false;
+  let lastScheme: Scheme | null = null;
+  let observer: MinimalObserver | null = null;
+  let mediaQuery: MinimalMediaQueryList | null = null;
+  let rafId: number | null = null;
+
+  const updateScheme = () => {
+    const scheme = detectScheme(g);
+    if (scheme === lastScheme) return;
+    lastScheme = scheme;
+    doc.documentElement.setAttribute(SCHEME_ATTR, scheme);
+  };
+
+  const scheduleSchemeUpdate = () => {
+    if (rafId !== null) return;
+    if (g.requestAnimationFrame) {
+      rafId = g.requestAnimationFrame(() => {
+        rafId = null;
+        if (active) updateScheme();
+      });
+    } else {
+      updateScheme();
+    }
+  };
+
+  const startWatchingScheme = () => {
+    if (observer) return;
+    updateScheme();
+    scheduleSchemeUpdate();
+
+    if (g.MutationObserver) {
+      observer = new g.MutationObserver(scheduleSchemeUpdate);
+      observer.observe(doc.head, { childList: true, subtree: true, characterData: true });
+      observer.observe(doc.documentElement, { attributes: true, attributeFilter: ["style", "class"] });
+      if (doc.body) {
+        observer.observe(doc.body, { attributes: true, attributeFilter: ["style", "class"] });
+      }
+    }
+
+    if (g.matchMedia) {
+      mediaQuery = g.matchMedia("(prefers-color-scheme: dark)");
+      mediaQuery.addEventListener("change", scheduleSchemeUpdate);
+    }
+  };
+
+  const stopWatchingScheme = () => {
+    if (rafId !== null && g.cancelAnimationFrame) {
+      g.cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    observer?.disconnect();
+    observer = null;
+    mediaQuery?.removeEventListener("change", scheduleSchemeUpdate);
+    mediaQuery = null;
+    lastScheme = null;
+    doc.documentElement.removeAttribute(SCHEME_ATTR);
+  };
+
+  const removeStyle = () => {
+    doc.getElementById(STYLE_ID)?.remove();
+  };
+
+  return {
+    sync(prefs) {
+      if (!prefs.cssLayer) {
+        active = false;
+        removeStyle();
+        stopWatchingScheme();
+        return;
+      }
+
+      active = true;
+      startWatchingScheme();
+
+      let style = doc.getElementById(STYLE_ID);
+      if (!style) {
+        style = doc.createElement("style");
+        style.id = STYLE_ID;
+        doc.head.appendChild(style);
+      }
+      style.textContent = buildCss(prefs.skeleton);
+    },
+    dispose() {
+      active = false;
+      removeStyle();
+      stopWatchingScheme();
+    },
+  };
+}
