@@ -2,6 +2,12 @@
 
 Paseo 插件：按 T3 Code 或 Claude app 的风格重做界面，并按 Claude / Codex desktop app 的方式折叠聊天里的工作过程。只做界面与交互，不加其他功能。
 
+## 安装
+
+```bash
+paseo plugin install git:https://github.com/DomenCai/paseo-polish.git
+```
+
 ## 文档
 
 | 文档 | 内容 |
@@ -19,7 +25,7 @@ index.server.ts              注册设置、提供 preferences.watch 订阅
 shared/preferences.ts        全部设置项的唯一来源
 client/preferences-store.ts  组件外读取偏好：getPreferences / subscribePreferences
 client/settings/             设置页（已写好全部选项）
-client/look/tokens.ts        两套骨架的形态 token，V1 调校、V2 只读
+client/look/tokens.ts        两套骨架的形态 token，V1、V2 共用的唯一来源
 client/appearance/           V1
 client/grouping/             V2
 ```
@@ -35,7 +41,7 @@ client/grouping/             V2
 ```bash
 npm install
 npm run typecheck
-paseo plugin install /Users/caidongmeng/Documents/Personal/paseo-plugin/plugins/polish
+paseo plugin install "$PWD"
 paseo plugin reload polish
 paseo plugin logs polish
 ```

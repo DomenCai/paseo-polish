@@ -1,6 +1,6 @@
 # Paseo 平台事实
 
-开发 Polish 时依赖的 Paseo 行为，均已对照源码核实。源码基准：`/Users/caidongmeng/Documents/Personal/paseo-plugin/reference/paseo`，提交 `5ef84c6bc`（2026-11-30，0.18.2）；本机安装的是 0.18.1。下文 `APP/` 指 `reference/paseo/packages/app/src/`，`PLUGIN/` 指 `reference/paseo/packages/plugin/src/`。Paseo 升级后，先重核与本插件相关的条目。
+开发 Polish 时依赖的 Paseo 行为，均已对照源码核实。源码基准：本地克隆的 Paseo 仓库（下称 `reference/paseo`，不在本仓库内），提交 `5ef84c6bc`（2026-11-30，0.18.2）；本机安装的是 0.18.1。下文 `APP/` 指 `reference/paseo/packages/app/src/`，`PLUGIN/` 指 `reference/paseo/packages/plugin/src/`。Paseo 升级后，先重核与本插件相关的条目。
 
 插件 API 总文档：`reference/paseo/public-docs/plugins/reference.md`。插件限制清单（基于 0.12–0.14，部分已过时）：`reference/better-paseo/docs/plugin-sdk-limitations.md`。
 
