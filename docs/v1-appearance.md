@@ -32,13 +32,20 @@
 - 选择器只用 `data-testid` 和 `data-*` 属性，不碰 React Native Web 生成的哈希类名，也不扫 CSSOM。
 
 **要改的目标**（testID 见 paseo-facts.md 的表）：
-- 输入框：圆角、细边、顶部内高光、阴影。用 `:not([data-testid="composer-fullscreen"])` 避开全屏模式。毛玻璃要等核对 DOM 层叠（下面真有内容滚过）后再决定，不预先承诺。
+- 输入框：圆角、细边、顶部内高光、阴影。用 `:not([data-testid="composer-fullscreen"])` 避开全屏模式。已核对 `APP/composer/dock/index.tsx`：桌面端输入框与消息区垂直并排，消息不从下方滚过，因此不加毛玻璃。
 - 用户气泡：去掉右上尖角，按骨架设置圆角和内边距。
 - 回复正文：行高；Claude 骨架换衬线体，要压过全局字体锁，并排除 `[data-pmono]`、`code`、`pre`。
 - 代码块和行内代码：圆角、细边、轻微底色差、行内 code 的胶囊内边距。
 - 工具组行 `tool-call-group` 和单条行 `tool-call-badge`：改成 Claude 式灰字行，去掉左侧 22px 图标位，末尾补 `›`，hover 变亮，保留原生 shimmer。两者必须同时改。
-- 折叠轮次的摘要行：和工具组行同一视觉语言。
+- 折叠轮次的摘要行（`turn-summary`）：和工具组行同一视觉语言。
 - 全局：半透明细边、细滚动条、侧边栏分隔线。
+
+## 当前实现模块
+
+- `client/appearance/themes.ts`：常驻注册 T3 Dark、T3 Light、Claude Dark、Claude Light（全部 14 个色槽显式给出，通过 Paseo 对比度下限校验）。
+- `client/appearance/css-layer.ts`：桌面/网页 `<style id="polish-css">` 修饰层与 `<html data-polish-scheme="dark|light">` 自动检测；`cssLayer=false` 或卸载时完整清理。
+- `client/appearance/failed-tool-call.tsx`：原生分组且 `surfaceFailures=true` 时注册 `tool_call` transformer（id `polish-native-failed-tool-call`），将失败调用渲染为全平台可展开错误行（kind `polish-failed-tool-call`）；`grouping=plugin` 时自动注销，与 V2 互斥。
+- `client/appearance/index.ts`：`installAppearance(client)` 统一组装并订阅偏好变更。
 
 ### 3. 原生分组下的失败上浮
 

@@ -27,7 +27,7 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
         <SettingsCard>
           <SettingsSelect
             label="界面骨架"
-            hint="配色在 设置 → 外观 里选 Polish 提供的主题；骨架决定圆角、密度和正文排版"
+            hint="配色在 设置 → 外观 里选 T3 / Claude 亮暗主题；骨架决定圆角、密度和正文排版"
             value={values.skeleton}
             options={[
               { label: "T3（紧凑工作台）", value: "t3" },
@@ -80,6 +80,7 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
           />
           <SettingsSwitch
             label="失败的工具调用单独显示"
+            hint="开启后，失败的调用会单独成行并可展开查看错误和输出（原生分组下会在此处断开工具组）"
             value={values.surfaceFailures}
             onValueChange={(surfaceFailures) => update({ surfaceFailures })}
           />
