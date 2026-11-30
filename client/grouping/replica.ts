@@ -1,9 +1,4 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
-import type {
-  PaseoAgentTimelineEvent,
-  PaseoAgentTimelineHandle,
-  PaseoAgentTimelineSubscription,
-} from "@getpaseo/client";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import type { AgentTimelineItem, ToolCallTimelineItem } from "@getpaseo/protocol/agent-types";
 import { getPreferences } from "../preferences-store";
@@ -28,6 +23,10 @@ import type {
   TimelineEntry,
 } from "./types";
 
+// 时间线类型从插件 SDK 推导：Paseo 构建插件时不为 @getpaseo/client 免安装，从 Git 安装会找不到它的类型。
+type PaseoAgentTimelineHandle = ReturnType<PluginClientContext["paseo"]["agents"]["ref"]>["timeline"];
+type PaseoAgentTimelineSubscription = ReturnType<PaseoAgentTimelineHandle["subscribe"]>;
+type PaseoAgentTimelineEvent = Parameters<Parameters<PaseoAgentTimelineHandle["subscribe"]>[0]>[0];
 type TimelinePage = Awaited<ReturnType<PaseoAgentTimelineHandle["refetch"]>>;
 type TimelineCursor = NonNullable<TimelinePage["startCursor"]>;
 
