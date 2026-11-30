@@ -140,6 +140,9 @@ function buildCss(skeleton: Preferences["skeleton"]): string {
 `
     : "";
 
+  const fileLink = `[data-testid="assistant-message"] :is(a[href^="file:"], a[data-paseo-markdown-recognized-link]:is(:not([href^="/"]), [href*="."]):not([href^="http"], [href^="#"], [href^="mailto:"]))`;
+  const fileIcon = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z'/%3E%3Cpath d='M14 2v6h6'/%3E%3C/svg%3E")`;
+
   const workRows = `:is([data-testid="tool-call-group"], [data-testid="tool-call-badge"], [data-testid="turn-summary"])`;
 
   return `
@@ -151,7 +154,8 @@ html[${SCHEME_ATTR}="dark"] {
   --polish-row-hover: rgb(255 255 255 / 4.5%);
   --polish-fg-bright: var(--colors-foreground, #f3f4f6);
   --polish-code-border: rgb(255 255 255 / 7%);
-  --polish-inline-code-bg: color-mix(in srgb, var(--colors-surface2, #232328) 88%, var(--colors-foreground, #ffffff) 6%);
+  --polish-inline-code-bg: color-mix(in srgb, var(--colors-foreground, #ffffff) 10%, transparent);
+  --polish-file-link-bg: color-mix(in srgb, var(--colors-foreground, #ffffff) 14%, transparent);
   --polish-code-block-bg: color-mix(in srgb, var(--colors-surface2, #1f1f24) 84%, var(--colors-surface0, #09090b));
   --polish-composer-border: ${composerBorderDark};
   --polish-composer-shadow: ${composerShadowDark};
@@ -168,7 +172,8 @@ html[${SCHEME_ATTR}="light"] {
   --polish-row-hover: rgb(0 0 0 / 3.5%);
   --polish-fg-bright: var(--colors-foreground, #14151a);
   --polish-code-border: rgb(0 0 0 / 7%);
-  --polish-inline-code-bg: color-mix(in srgb, var(--colors-surface2, #ebedf0) 86%, var(--colors-surface0, #f7f7f8));
+  --polish-inline-code-bg: color-mix(in srgb, var(--colors-foreground, #14151a) 10%, transparent);
+  --polish-file-link-bg: color-mix(in srgb, var(--colors-foreground, #14151a) 14%, transparent);
   --polish-code-block-bg: color-mix(in srgb, var(--colors-surface2, #ebedf0) 80%, var(--colors-surface0, #ffffff));
   --polish-composer-border: ${composerBorderLight};
   --polish-composer-shadow: ${composerShadowLight};
@@ -215,10 +220,41 @@ ${serifRule}
 }
 
 [data-testid="assistant-message"] :is(code, [data-paseo-markdown-tag="code"]):not([data-paseo-markdown-tag="pre"] *):not(pre *) {
-  border-radius: 5px !important;
-  border: 1px solid var(--polish-code-border) !important;
+  border-radius: 4px !important;
+  border: 1px solid transparent !important;
   background-color: var(--polish-inline-code-bg) !important;
-  padding: 1px 5px !important;
+  padding: 0.1em 0.35em !important;
+  -webkit-box-decoration-break: clone !important;
+  box-decoration-break: clone !important;
+}
+
+/* 4b. 文件链接小标签：file: 链接，以及 Paseo 识别出的文件路径（排除 http(s)、#、mailto 与无扩展名的 /command） */
+${fileLink} {
+  border-radius: 4px !important;
+  background-color: var(--polish-file-link-bg) !important;
+  padding: 0.1em 0.4em 0.1em 0.3em !important;
+  -webkit-box-decoration-break: clone !important;
+  box-decoration-break: clone !important;
+}
+
+${fileLink}::before {
+  content: "";
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin-right: 0.3em;
+  vertical-align: -0.15em;
+  background-color: currentColor;
+  opacity: 0.6;
+  -webkit-mask: ${fileIcon} center / contain no-repeat;
+  mask: ${fileIcon} center / contain no-repeat;
+}
+
+/* 标签自带底色，内部 code 去掉自己的底色、边框与内边距，避免叠层 */
+${fileLink} :is(code, [data-paseo-markdown-tag="code"]):not([data-paseo-markdown-tag="pre"] *):not(pre *) {
+  background-color: transparent !important;
+  border-color: transparent !important;
+  padding: 0 !important;
 }
 
 /* 5. 原生工具组行、单条工具行、折叠轮次摘要行：Claude 式灰字行 */
