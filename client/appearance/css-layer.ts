@@ -142,9 +142,13 @@ function buildCss(skeleton: Preferences["skeleton"]): string {
 
   // 文件链接判据（均限定在回复正文内，属性值比较不区分大小写）：
   // 1) file: 协议；
-  // 2) 其余 href 不是 http:/https:/mailto:/tel:/sms:/#，且不含 ://，覆盖显式相对路径、绝对路径与被识别的路径；
+  // 2) 其余 href 非空，不以空白、?、# 开头，不是常见的非文件协议（http/https/mailto/tel/sms/geo/data/javascript），
+  //    且不含 ://，覆盖显式相对路径、绝对路径与被识别的路径；排除名单不是完整分类，罕见协议可能误标（见文档已知限制）；
   //    以 / 开头时只有一段的命令（/review）与根目录文件在 CSS 里无法区分，退而要求含 . 或 :。
-  const notWebLink = `:not([href^="http:" i], [href^="https:" i], [href^="mailto:" i], [href^="tel:" i], [href^="sms:" i], [href^="#"], [href*="://"])`;
+  const nonFileHref = ["http:", "https:", "mailto:", "tel:", "sms:", "geo:", "data:", "javascript:", " ", "?", "#"]
+    .map((prefix) => `[href^="${prefix}" i]`)
+    .join(", ");
+  const notWebLink = `[href]:not([href=""], ${nonFileHref}, [href*="://"])`;
   const fileLink = `[data-testid="assistant-message"] a:is([href^="file:" i], ${notWebLink}:is(:not([href^="/"]), [href*="."], [href*=":"]))`;
   const fileIcon = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z'/%3E%3Cpath d='M14 2v6h6'/%3E%3C/svg%3E")`;
 
