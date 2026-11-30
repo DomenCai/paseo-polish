@@ -190,7 +190,7 @@ function MemberToolRow({
 
       {!compact && expanded ? (
         <View style={styles.memberDetailInline}>
-          <ClampedContent agentId={agentId} rowKey={rowKey} theme={theme}>
+          <ClampedContent agentId={agentId} rowKey={rowKey} theme={theme} disabled={isRunning}>
             <ToolDetailView call={call} theme={theme} tokens={tokens} />
           </ClampedContent>
         </View>
@@ -678,7 +678,9 @@ function FoldedTurnBlock({
             }
             return (
               <View key={part.key} style={styles.intermediateReply}>
-                <Markdown>{part.text}</Markdown>
+                <ClampedContent agentId={agentId} rowKey={part.key} theme={theme}>
+                  <Markdown>{part.text}</Markdown>
+                </ClampedContent>
               </View>
             );
           })}

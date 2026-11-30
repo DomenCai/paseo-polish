@@ -613,12 +613,6 @@ export class AgentReplica {
     }
 
     const incoming = page.entries.map((entry) => pageEntryToTimelineEntry(entry, page.epoch));
-    // 页尾的思考在 agent 运行中视为仍在流式：宿主会把后续 chunk 继续并进同一条思考，
-    // 副本若标成已结束，后续 chunk 会另起新条目（副本在思考中途才建立时必现），全文与宿主永远对不上。
-    const tail = incoming[incoming.length - 1];
-    if (tail && tail.item.type === "reasoning" && this.isAgentRunning) {
-      tail.streaming = true;
-    }
     const pageMaxSeq = Math.max(
       page.window?.maxSeq ?? -1,
       incoming.length > 0 ? incoming[incoming.length - 1]!.seqEnd : -1,
@@ -857,12 +851,14 @@ export class AgentReplica {
     if (item.type === "reasoning") {
       const isRealSeq = seq < VIRTUAL_SEQ_BASE;
       const last = this.entries[this.entries.length - 1];
+      // 与宿主 appendThought 同规则：末条是同一轮的思考就并入，不看它是否已结束。
+      // 副本在思考中途才建立时，尾页里那条思考已标成结束，宿主仍会把后续 chunk 并进去。
       if (
         last &&
         last.item.type === "reasoning" &&
-        last.streaming &&
         (turnId === undefined || last.turnId === undefined || last.turnId === turnId)
       ) {
+        last.streaming = true;
         if (last.pendingSeqEnd !== undefined || (isRealSeq && seq > last.seqEnd + 1)) {
           if (isRealSeq) {
             last.liveChunks = appendUniqueChunk(last.liveChunks ?? [], { seq, text: item.text });
