@@ -613,6 +613,12 @@ export class AgentReplica {
     }
 
     const incoming = page.entries.map((entry) => pageEntryToTimelineEntry(entry, page.epoch));
+    // 页尾的思考在 agent 运行中视为仍在流式：宿主会把后续 chunk 继续并进同一条思考，
+    // 副本若标成已结束，后续 chunk 会另起新条目（副本在思考中途才建立时必现），全文与宿主永远对不上。
+    const tail = incoming[incoming.length - 1];
+    if (tail && tail.item.type === "reasoning" && this.isAgentRunning) {
+      tail.streaming = true;
+    }
     const pageMaxSeq = Math.max(
       page.window?.maxSeq ?? -1,
       incoming.length > 0 ? incoming[incoming.length - 1]!.seqEnd : -1,
