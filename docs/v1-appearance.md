@@ -40,7 +40,7 @@
 - 用户气泡：去掉右上尖角，按骨架设置圆角和内边距。
 - 回复正文：行高；Claude 骨架仅对 Markdown 正文（`p`、`li`、`blockquote`、`h1`–`h6` 及其后代）换衬线体，不改截断提示等非正文 UI，并排除 `[data-pmono]`、`code`、`pre`、`[data-paseo-markdown-tag="code|pre"]` 及其后代。
 - 代码块：圆角、细边、轻微底色差。行内代码对齐 T3 Code：`color-mix(in srgb, 前景色 10%, transparent)` 底色、透明边框、`inlineRadius` 圆角、`padding: 0.1em 0.35em`、`box-decoration-break: clone`，亮暗两套取同一比例（10% 在亮色下也可读）。
-- 文件链接小标签：回复正文内的 `a`，`href` 以 `file:` 开头，或非空、不以空白 / `?` / `#` 开头、不是常见非文件协议（`http:`、`https:`、`mailto:`、`tel:`、`sms:`、`geo:`、`data:`、`javascript:`）且不含 `://`（属性值比较均不区分大小写），覆盖 `file:` 链接、显式 Markdown 相对/绝对路径和 Paseo 识别出的路径。`/` 开头的 `href` 额外要求含 `.` 或 `:`。样式为透明底 + 1px 前景色 18% 细边框 + 左侧文件图标，不动文字色（保持原链接对比度）；内部 `code` 去掉自己的底色、边框与内边距。http(s)、mailto、forge 引用（`#N` 或解析后的 https URL）不加标签。
+- 文件链接小标签：回复正文内的 `a`，`href` 以 `file:` 开头，或非空、不以空白（空格、Tab、换行、不换行空格）/ `#` 开头、不含 `?`、不是常见非文件协议（`http:`、`https:`、`mailto:`、`tel:`、`sms:`、`geo:`、`data:`、`javascript:`）且不含 `://`（属性值比较均不区分大小写），覆盖 `file:` 链接、显式 Markdown 相对/绝对路径和 Paseo 识别出的路径。`/` 开头的 `href` 额外要求含 `.` 或 `:`。样式为透明底 + 1px 前景色 18% 细边框 + 左侧文件图标，不动文字色（保持原链接对比度）；内部 `code` 去掉自己的底色、边框与内边距。http(s)、mailto、forge 引用（`#N` 或解析后的 https URL）不加标签。
 - 工具组行 `tool-call-group` 和单条行 `tool-call-badge`：改成 Claude 式灰字行，去掉左侧 22px 图标位，末尾补 `›`，hover 变亮，保留原生 shimmer。两者必须同时改。
 - 折叠轮次的摘要行（`turn-summary`）：和工具组行同一视觉语言。
 - 全局：半透明细边、细滚动条、侧边栏分隔线。
@@ -77,5 +77,5 @@
 - 多个 daemon 同时安装并启用 Polish 时，桌面/网页端共用的 `<style id="polish-css">` 与 `<html data-polish-scheme>` 会相互覆盖。
 - 文件链接判据靠 `href` 字符串，拿不到宿主的语义分类：
   - `/` 开头的 `href` 必须含 `.` 或 `:` 才算文件，所以带点的已注册命令（如 `/review.v2`）会被误标，整个 `href` 不含 `.` 也不含 `:` 的绝对路径（如 `/repo/Dockerfile`）会被漏标；
-  - 非文件协议只排除常见的几种，排除名单之外的罕见协议（形如 `foo:bar`）会被误标。
+  - 非文件协议只排除常见的几种，排除名单之外的罕见协议（形如 `foo:bar`）会被误标；反过来，`[第 12 行](data:12)`、`geo:12` 这类恰好与协议同名的无扩展名文件链接会被漏标（写成 `./data:12` 仍会命中）。
   - 不用枚举根目录、命令名之类的方式去猜。
