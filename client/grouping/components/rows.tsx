@@ -32,14 +32,12 @@ export const workGroupDataSchema = z.object({
   groupKey: z.string(),
   fallbackCall: z.record(z.string(), z.unknown()).optional(),
   fallbackReasoning: z.string().optional(),
-  fallbackStreaming: z.boolean().optional(),
 });
 export type WorkGroupRowData = z.output<typeof workGroupDataSchema>;
 
 export const thinkingRowDataSchema = z.object({
   groupKey: z.string(),
   fallbackText: z.string().optional(),
-  fallbackStreaming: z.boolean().optional(),
 });
 export type ThinkingRowData = z.output<typeof thinkingRowDataSchema>;
 
@@ -734,7 +732,7 @@ export function WorkGroupRenderer({
       key: item.data.groupKey,
       turnKey: "",
       combinedText: item.data.fallbackReasoning,
-      streaming: Boolean(item.data.fallbackStreaming),
+      streaming: false,
       durationMs: null,
     };
     return (
@@ -769,7 +767,7 @@ export function ThinkingRenderer({
       key: item.data.groupKey,
       turnKey: "",
       combinedText: item.data.fallbackText,
-      streaming: Boolean(item.data.fallbackStreaming),
+      streaming: false,
       durationMs: null,
     };
     return <ThinkingBlock agentId={agentId} group={fallbackGroup} theme={theme} tokens={tokens} />;

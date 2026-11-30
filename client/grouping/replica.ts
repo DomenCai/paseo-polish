@@ -18,6 +18,7 @@ import type {
   CompiledGroupingModel,
   GroupingPreferences,
   ItemRole,
+  LiveTextChunk,
   ReasoningRoleEntry,
   ReplicaRowByKind,
   ReplicaRowKind,
@@ -102,9 +103,13 @@ function allSameRole(roles: readonly ItemRole[]): boolean {
   return true;
 }
 
+function effectiveMaxSeq(entry: TimelineEntry): number {
+  return Math.max(entry.seqEnd, entry.pendingSeqEnd ?? -1);
+}
+
 /**
  * 降级行收敛为正式行时，将用户在降级键上点过的展开状态迁移到正式键：
- * - 思考降级键 `t-fb:<全文哈希指纹>`：只有副本中唯一对应 1 条正式思考条目时才迁移，对应多条或对应不上不迁移；
+ * - 思考降级键 `t-fb:<全文哈希指纹>`：只有副本中唯一对应 1 条已完成思考条目时才迁移；
  * - 工作组降级键 `g:<callId>`：按全局唯一 callId 定位对应正式组键迁移。
  * 迁移内部通过单调点击序号比较，始终以用户最近一次点击为准。
  */
@@ -116,14 +121,12 @@ function migrateFallbackExpansions(agentId: string, model: CompiledGroupingModel
     if (key.startsWith("t-fb:")) {
       const fp = key.slice("t-fb:".length);
       const matches = model.reasoningByFingerprint.get(fp);
-      // 只有副本里明确唯一对应 1 条思考条目时才迁移；多条同文或找不到不迁。
       if (!matches || matches.length !== 1) continue;
       const single = matches[0]!;
       let targetKey: string | null = null;
       if ("key" in single.role) {
         targetKey = single.role.key;
       } else {
-        // 作为隐藏成员并入某工作组或合并思考段时，找唯一包含该指纹的正式行键。
         const containerKeys = new Set<string>();
         for (const group of model.groupsByKey.values()) {
           if (group.members.some((m) => m.kind === "reasoning" && textFingerprint(m.text) === fp)) {
@@ -158,56 +161,86 @@ function migrateFallbackExpansions(agentId: string, model: CompiledGroupingModel
   }
 }
 
+function appendUniqueChunk(chunks: LiveTextChunk[], next: LiveTextChunk): LiveTextChunk[] {
+  if (chunks.some((c) => c.seq === next.seq)) return chunks;
+  const merged = [...chunks, next];
+  merged.sort((a, b) => a.seq - b.seq);
+  return merged;
+}
+
 /**
- * 尝试把本地实时文本条目与尾页重叠条目无损合并：
- * - 若 local.liveChunks 严格连续覆盖 (entry.seqEnd + 1 .. local.seqEnd)，直接把后续增量拼到尾页文本后；
- * - 否则无法精确合并，返回 null，由调用方保留尾页并触发一次追赶尾拉直到覆盖 local.seqEnd。
+ * 尝试把本地实时文本条目与尾页条目（重叠或刚好相邻交接）无损拼成唯一一条：
+ * - 若 local.liveChunks 严格连续覆盖 (pageEntry.seqEnd + 1 .. maxSeq)，直接拼到尾页文本后；
+ * - 若存在 seq 缺口无法拼出连续文本，保留尾页前缀并把尚未合并的较新 liveChunks 与 pendingSeqEnd 附在条目上，
+ *   由调用方继续追赶尾拉（且在追平前副本文本 != 宿主原文，绝不会错误隐藏原文）。
  */
-function tryMergeOverlappingTextEntry(
+function mergeTextEntryWithLocal(
   pageEntry: TimelineEntry,
   local: TimelineEntry,
   epoch: string,
-): TimelineEntry | null {
-  const chunks = local.liveChunks;
-  if (!chunks || chunks.length === 0) return null;
+): { entry: TimelineEntry; needsCatchUp: boolean } {
+  const targetMaxSeq = effectiveMaxSeq(local);
+  const chunks = (local.liveChunks ?? []).filter((chunk) => chunk.seq > pageEntry.seqEnd);
+  chunks.sort((a, b) => a.seq - b.seq);
 
-  const after = chunks.filter((chunk) => chunk.seq > pageEntry.seqEnd);
-  if (after.length === 0) return null;
+  if (chunks.length > 0) {
+    let expectedSeq = pageEntry.seqEnd + 1;
+    let suffix = "";
+    let contiguous = true;
+    for (const chunk of chunks) {
+      if (chunk.seq !== expectedSeq) {
+        contiguous = false;
+        break;
+      }
+      suffix += chunk.text;
+      expectedSeq += 1;
+    }
 
-  // 严格校验 after 覆盖从 pageEntry.seqEnd + 1 到 local.seqEnd 的每一个连续 seq，无缺口无重复。
-  let expectedSeq = pageEntry.seqEnd + 1;
-  let suffix = "";
-  for (const chunk of after) {
-    if (chunk.seq !== expectedSeq) return null;
-    suffix += chunk.text;
-    expectedSeq += 1;
+    if (contiguous && expectedSeq - 1 === targetMaxSeq) {
+      const pageItem = pageEntry.item;
+      if (pageItem.type === "reasoning") {
+        return {
+          needsCatchUp: false,
+          entry: {
+            ...pageEntry,
+            seqEnd: targetMaxSeq,
+            timestampMs: Math.max(pageEntry.timestampMs, local.timestampMs),
+            epoch,
+            streaming: local.streaming,
+            item: { type: "reasoning", text: `${pageItem.text}${suffix}` },
+            liveChunks: chunks,
+            pendingSeqEnd: undefined,
+          },
+        };
+      }
+      if (pageItem.type === "assistant_message") {
+        return {
+          needsCatchUp: false,
+          entry: {
+            ...pageEntry,
+            seqEnd: targetMaxSeq,
+            timestampMs: Math.max(pageEntry.timestampMs, local.timestampMs),
+            epoch,
+            streaming: local.streaming,
+            item: { ...pageItem, text: `${pageItem.text}${suffix}` },
+            liveChunks: chunks,
+            pendingSeqEnd: undefined,
+          },
+        };
+      }
+    }
   }
-  if (expectedSeq - 1 !== local.seqEnd) return null;
 
-  const pageItem = pageEntry.item;
-  if (pageItem.type === "reasoning") {
-    return {
+  // 存在缺口或无连续 liveChunks：保留尾页完整前缀 + 较新片段，触发追赶尾拉。
+  return {
+    needsCatchUp: true,
+    entry: {
       ...pageEntry,
-      seqEnd: local.seqEnd,
-      timestampMs: Math.max(pageEntry.timestampMs, local.timestampMs),
       epoch,
-      streaming: local.streaming,
-      item: { type: "reasoning", text: `${pageItem.text}${suffix}` },
-      liveChunks: after,
-    };
-  }
-  if (pageItem.type === "assistant_message") {
-    return {
-      ...pageEntry,
-      seqEnd: local.seqEnd,
-      timestampMs: Math.max(pageEntry.timestampMs, local.timestampMs),
-      epoch,
-      streaming: local.streaming,
-      item: { ...pageItem, text: `${pageItem.text}${suffix}` },
-      liveChunks: after,
-    };
-  }
-  return null;
+      ...(chunks.length > 0 ? { liveChunks: chunks } : {}),
+      pendingSeqEnd: targetMaxSeq,
+    },
+  };
 }
 
 export class AgentReplica {
@@ -218,10 +251,11 @@ export class AgentReplica {
 
   private entries: TimelineEntry[] = [];
   private indexByCallId = new Map<string, number>();
+  private indexByMessageId = new Map<string, number>();
   private epoch: string | null = null;
   private startCursor: TimelineCursor | null = null;
   private maxSeq = -1;
-  private virtualSeq = 1_000_000_000;
+  private virtualSeq = VIRTUAL_SEQ_BASE;
   private hasOlder = false;
   private isAgentRunning = false;
   private loadingOlder = false;
@@ -326,7 +360,6 @@ export class AgentReplica {
     if (this.refCount === 1 && !this.subscription) {
       this.start();
     } else if (!this.ready && !this.tailInFlight && this.tailRetryTimer === null) {
-      // 只有上次首拉已彻底失败且没有在途请求时才恢复重拉，绝不在首屏 20 行并发挂载时重复发请求。
       this.tailRetryCount = 0;
       void this.fetchTail(true);
     }
@@ -484,6 +517,7 @@ export class AgentReplica {
     this.epoch = newEpoch;
     this.entries = [];
     this.indexByCallId.clear();
+    this.indexByMessageId.clear();
     this.startCursor = null;
     this.maxSeq = -1;
     this.hasOlder = false;
@@ -510,7 +544,6 @@ export class AgentReplica {
 
   private async fetchTail(replace: boolean, force = false): Promise<void> {
     if (this.disposed) return;
-    // 同一 agent、同一 epoch 只保留一个在途尾拉请求，避免首屏并发挂载发重复请求。
     if (!force && this.tailInFlight && this.inFlightTailEpoch === this.epoch) {
       return;
     }
@@ -565,6 +598,7 @@ export class AgentReplica {
     if (epochChanged) {
       this.epochGeneration += 1;
       this.olderPagesFetched = 0;
+      this.catchUpCount = 0;
     }
     this.epoch = page.epoch;
     if (page.agent) {
@@ -577,14 +611,18 @@ export class AgentReplica {
       incoming.length > 0 ? incoming[incoming.length - 1]!.seqEnd : -1,
     );
 
-    // 同 epoch 下，本地条目的 seqEnd 大于页尾时（无论工具调用、流式思考还是回复），一律保留本地更新的版本。
-    const newerLocalEntries: TimelineEntry[] = [];
+    const sameEpochLocals: TimelineEntry[] = [];
+    const localByCallId = new Map<string, TimelineEntry>();
+    const localByMessageId = new Map<string, TimelineEntry>();
     if (!epochChanged) {
       for (const existing of this.entries) {
         const sameEpoch = existing.epoch === undefined || existing.epoch === page.epoch;
         if (!sameEpoch) continue;
-        if (existing.seqEnd > pageMaxSeq) {
-          newerLocalEntries.push(existing);
+        sameEpochLocals.push(existing);
+        if (existing.item.type === "tool_call" && !isAgentMessagePrompt(existing.item)) {
+          localByCallId.set(existing.item.callId, existing);
+        } else if (existing.item.type === "assistant_message" && existing.item.messageId) {
+          localByMessageId.set(existing.item.messageId, existing);
         }
       }
     }
@@ -593,51 +631,63 @@ export class AgentReplica {
     let needsCatchUpTail = false;
     const mergedIncoming = incoming.map((entry) => {
       const entryItem = entry.item;
+
       if (entryItem.type === "tool_call" && !isAgentMessagePrompt(entryItem)) {
-        const entryCallId = entryItem.callId;
-        const match = newerLocalEntries.find(
-          (local) =>
-            local.item.type === "tool_call" &&
-            !isAgentMessagePrompt(local.item) &&
-            local.item.callId === entryCallId &&
-            local.seqEnd > entry.seqEnd,
-        );
-        if (match) {
+        const match = localByCallId.get(entryItem.callId);
+        if (match && match.seqEnd > entry.seqEnd) {
           consumedLocal.add(match);
           return { ...match, seqStart: entry.seqStart, epoch: page.epoch };
         }
         return entry;
       }
 
-      if (entryItem.type === "reasoning" || entryItem.type === "assistant_message") {
-        // 序号区间与尾页条目重叠且本地 seqEnd 更大：
-        // 优先用连续 liveChunks 精确无损拼接后续片段；若存在缺口无法精确合并，
-        // 则保留尾页文本（绝不丢前缀）并触发追赶尾拉直到页尾覆盖本地 seqEnd。
-        const match = newerLocalEntries.find((local) => {
-          if (consumedLocal.has(local)) return false;
-          if (local.item.type !== entryItem.type) return false;
-          if (
-            local.item.type === "assistant_message" &&
-            entryItem.type === "assistant_message" &&
-            local.item.messageId !== entryItem.messageId
-          ) {
-            return false;
+      // 同一 messageId 的 assistant_message 副本内只保留一条：覆盖重叠、刚好相邻交接（如代码围栏中间）及缺口追赶。
+      if (entryItem.type === "assistant_message") {
+        let match: TimelineEntry | undefined;
+        if (entryItem.messageId) {
+          const candidate = localByMessageId.get(entryItem.messageId);
+          if (candidate && !consumedLocal.has(candidate) && effectiveMaxSeq(candidate) > entry.seqEnd) {
+            match = candidate;
           }
-          return local.seqStart <= entry.seqEnd && local.seqEnd > entry.seqEnd;
-        });
+        } else {
+          match = sameEpochLocals.find(
+            (local) =>
+              !consumedLocal.has(local) &&
+              local.item.type === "assistant_message" &&
+              !local.item.messageId &&
+              local.seqStart <= entry.seqEnd + 1 &&
+              effectiveMaxSeq(local) > entry.seqEnd,
+          );
+        }
         if (match) {
           consumedLocal.add(match);
-          const merged = tryMergeOverlappingTextEntry(entry, match, page.epoch);
-          if (merged) return merged;
-          // 无法精确合并：保留尾页完整前缀，标记追赶尾拉。
-          needsCatchUpTail = true;
-          return entry;
+          const merged = mergeTextEntryWithLocal(entry, match, page.epoch);
+          if (merged.needsCatchUp) needsCatchUpTail = true;
+          return merged.entry;
+        }
+        return entry;
+      }
+
+      if (entryItem.type === "reasoning") {
+        const match = sameEpochLocals.find(
+          (local) =>
+            !consumedLocal.has(local) &&
+            local.item.type === "reasoning" &&
+            local.seqStart <= entry.seqEnd + 1 &&
+            effectiveMaxSeq(local) > entry.seqEnd,
+        );
+        if (match) {
+          consumedLocal.add(match);
+          const merged = mergeTextEntryWithLocal(entry, match, page.epoch);
+          if (merged.needsCatchUp) needsCatchUpTail = true;
+          return merged.entry;
         }
       }
+
       return entry;
     });
 
-    const trailingLive = newerLocalEntries.filter(
+    const trailingLive = sameEpochLocals.filter(
       (local) => !consumedLocal.has(local) && local.seqStart > pageMaxSeq,
     );
 
@@ -697,6 +747,7 @@ export class AgentReplica {
 
     if (inner.type === "subscription_restored") {
       this.tailRetryCount = 0;
+      this.catchUpCount = 0;
       void this.fetchTail(false, true);
       return;
     }
@@ -800,12 +851,22 @@ export class AgentReplica {
         last.streaming &&
         (turnId === undefined || last.turnId === undefined || last.turnId === turnId)
       ) {
+        if (last.pendingSeqEnd !== undefined) {
+          // 已有缺口待追赶：保留增量片段不拼入正文，避免破坏顺序。
+          if (isRealSeq) {
+            last.liveChunks = appendUniqueChunk(last.liveChunks ?? [], { seq, text: item.text });
+            last.pendingSeqEnd = Math.max(last.pendingSeqEnd, seq);
+          }
+          last.timestampMs = timestampMs;
+          this.recordReasoningObservation(last, true, timestampMs);
+          return;
+        }
         const mergedText = `${last.item.text}${item.text}`;
         last.item = { type: "reasoning", text: mergedText };
         last.seqEnd = Math.max(last.seqEnd, seq);
         last.timestampMs = timestampMs;
         if (isRealSeq && last.liveChunks) {
-          last.liveChunks.push({ seq, text: item.text });
+          last.liveChunks = appendUniqueChunk(last.liveChunks, { seq, text: item.text });
         } else {
           last.liveChunks = undefined;
         }
@@ -830,23 +891,42 @@ export class AgentReplica {
     if (item.type === "assistant_message") {
       this.closeTrailingStreamingReasoning(timestampMs);
       const isRealSeq = seq < VIRTUAL_SEQ_BASE;
+
+      // 副本内同一 messageId 只保留一条条目，按 seq 顺序合并，绝不拆成两条。
+      const existingIdx = item.messageId ? this.indexByMessageId.get(item.messageId) : undefined;
       const last = this.entries[this.entries.length - 1];
-      if (
-        last &&
-        last.item.type === "assistant_message" &&
-        last.item.messageId === item.messageId &&
-        (turnId === undefined || last.turnId === undefined || last.turnId === turnId)
-      ) {
-        last.item = { ...last.item, text: `${last.item.text}${item.text}` };
-        last.seqEnd = Math.max(last.seqEnd, seq);
-        last.timestampMs = timestampMs;
-        if (isRealSeq && last.liveChunks) {
-          last.liveChunks.push({ seq, text: item.text });
+      const target =
+        existingIdx !== undefined
+          ? this.entries[existingIdx]
+          : last &&
+              last.item.type === "assistant_message" &&
+              !item.messageId &&
+              !last.item.messageId &&
+              (turnId === undefined || last.turnId === undefined || last.turnId === turnId)
+            ? last
+            : undefined;
+
+      if (target && target.item.type === "assistant_message") {
+        if (target.pendingSeqEnd !== undefined || (isRealSeq && seq > target.seqEnd + 1)) {
+          // 存在 seq 缺口：不把乱序片段硬拼进正文，保留片段并等待追赶尾拉。
+          if (isRealSeq) {
+            target.liveChunks = appendUniqueChunk(target.liveChunks ?? [], { seq, text: item.text });
+            target.pendingSeqEnd = Math.max(target.pendingSeqEnd ?? target.seqEnd, seq);
+          }
+          target.timestampMs = timestampMs;
+          return;
+        }
+        target.item = { ...target.item, text: `${target.item.text}${item.text}` };
+        target.seqEnd = Math.max(target.seqEnd, seq);
+        target.timestampMs = timestampMs;
+        if (isRealSeq) {
+          target.liveChunks = appendUniqueChunk(target.liveChunks ?? [], { seq, text: item.text });
         } else {
-          last.liveChunks = undefined;
+          target.liveChunks = undefined;
         }
         return;
       }
+
       this.entries.push({
         seqStart: seq,
         seqEnd: seq,
@@ -857,6 +937,9 @@ export class AgentReplica {
         streaming: false,
         ...(isRealSeq ? { liveChunks: [{ seq, text: item.text }] } : {}),
       });
+      if (item.messageId) {
+        this.indexByMessageId.set(item.messageId, this.entries.length - 1);
+      }
       return;
     }
 
@@ -902,12 +985,16 @@ export class AgentReplica {
 
   private rebuildIndexes(): void {
     this.indexByCallId.clear();
+    this.indexByMessageId.clear();
     let maxSeq = -1;
     for (let i = 0; i < this.entries.length; i += 1) {
       const entry = this.entries[i]!;
-      if (entry.seqEnd < 1_000_000_000 && entry.seqEnd > maxSeq) maxSeq = entry.seqEnd;
+      const top = effectiveMaxSeq(entry);
+      if (top < VIRTUAL_SEQ_BASE && top > maxSeq) maxSeq = top;
       if (entry.item.type === "tool_call" && !isAgentMessagePrompt(entry.item)) {
         this.indexByCallId.set(entry.item.callId, i);
+      } else if (entry.item.type === "assistant_message" && entry.item.messageId) {
+        this.indexByMessageId.set(entry.item.messageId, i);
       }
     }
     this.maxSeq = maxSeq;
@@ -921,7 +1008,7 @@ export class AgentReplica {
 
 /**
  * 托管所有已打开 agent 的时间线副本，并提供严格归属验证的全局查询接口给 transformer。
- * 原则：只有明确确认归属时才返回角色；确认不了返回 null 降级显示或保留原生行。
+ * 原则：流式思考完全交给原生；隐藏或替换任意条目前，副本内容必须与宿主原文完全一致。
  */
 export class ReplicaManager {
   private readonly replicas = new Map<string, AgentReplica>();
@@ -1009,90 +1096,58 @@ export class ReplicaManager {
   }
 
   /**
-   * 严格归属的 reasoning 查找：
-   * - 完成态思考必须全文一致，跨多 agent 或多处角色不一致（非全量重算）一律返回 null；
-   * - 流式态（phase==="streaming"）的前缀匹配只允许命中“该副本当前正在流式的末尾思考”，
-   *   绝不命中历史已完成思考，且跨多 agent 命中时返回 null。
+   * 仅用于完成态 reasoning（phase === "complete"）的全文精确匹配：
+   * - 副本文本必须与宿主 item.text 完全一致（===）；
+   * - 跨多副本命中或多处角色不一致（非全量重算）一律返回 null 不隐藏。
    */
-  lookupReasoning(text: string, phase: "streaming" | "complete"): ItemRole | null {
-    if (this.disposed) return null;
-    const trimmed = text.trim();
-    if (!trimmed) return null;
+  lookupReasoning(text: string): ItemRole | null {
+    if (this.disposed || !text.trim()) return null;
 
     const fp = textFingerprint(text);
     const matchesByAgent: Array<{ agentId: string; candidates: ReasoningRoleEntry[] }> = [];
     for (const replica of this.replicas.values()) {
       const bucket = replica.model.reasoningByFingerprint.get(fp);
       if (!bucket || bucket.length === 0) continue;
-      const exact = bucket.filter((entry) => entry.text.trim() === trimmed);
+      const exact = bucket.filter((entry) => entry.text === text);
       if (exact.length > 0) {
         matchesByAgent.push({ agentId: replica.agentId, candidates: exact });
       }
     }
 
-    if (matchesByAgent.length > 1) {
-      return null;
-    }
+    if (matchesByAgent.length !== 1) return null;
 
-    if (matchesByAgent.length === 1) {
-      const { agentId, candidates } = matchesByAgent[0]!;
-      if (phase === "streaming") {
-        // 流式态只允许命中当前正在流式的末尾思考，且绝不返回 hidden（由上层降级展示可见行）。
-        const trailingLive = candidates.filter((c) => c.isTrailingStreaming);
-        if (trailingLive.length === 1 && trailingLive[0]!.role.kind !== "hidden") {
-          return trailingLive[0]!.role;
-        }
-        return null;
-      }
-      if (candidates.length === 1) {
-        return candidates[0]!.role;
-      }
-      const roles = candidates.map((c) => c.role);
-      if (allSameRole(roles)) {
-        return roles[0]!;
-      }
-      if (this.fullRecomputePass) {
-        const cursorKey = `${agentId}\0${fp}`;
-        const cursor = this.consumedReasoningByKey.get(cursorKey) ?? 0;
-        if (cursor < candidates.length) {
-          this.consumedReasoningByKey.set(cursorKey, cursor + 1);
-          return candidates[cursor]!.role;
-        }
-      }
-      return null;
+    const { agentId, candidates } = matchesByAgent[0]!;
+    if (candidates.length === 1) {
+      return candidates[0]!.role;
     }
-
-    // 流式前缀互相包含匹配：严格限定只匹配各副本最末尾且仍在流式的思考，且绝不返回 hidden。
-    if (phase === "streaming") {
-      let matchedRole: ItemRole | null = null;
-      for (const replica of this.replicas.values()) {
-        const list = replica.model.reasoningRoles;
-        const last = list[list.length - 1];
-        if (!last || !last.isTrailingStreaming) continue;
-        const cTrim = last.text.trim();
-        if (!cTrim) continue;
-        if (cTrim.startsWith(trimmed) || trimmed.startsWith(cTrim)) {
-          if (matchedRole) return null;
-          matchedRole = last.role;
-        }
-      }
-      return matchedRole && matchedRole.kind !== "hidden" ? matchedRole : null;
+    const roles = candidates.map((c) => c.role);
+    if (allSameRole(roles)) {
+      return roles[0]!;
     }
-
+    if (this.fullRecomputePass) {
+      const cursorKey = `${agentId}\0${fp}`;
+      const cursor = this.consumedReasoningByKey.get(cursorKey) ?? 0;
+      if (cursor < candidates.length) {
+        this.consumedReasoningByKey.set(cursorKey, cursor + 1);
+        return candidates[cursor]!.role;
+      }
+    }
     return null;
   }
 
   /**
-   * 仅通过 messageId 精确匹配唯一副本；没有 messageId 或跨副本冲突一律返回 null 保留原行。
+   * 仅通过 messageId 精确匹配唯一副本，且副本文本必须与宿主 item.text 完全一致（===）；
+   * 不一致（例如副本有缺口尚未追平）、无 messageId 或跨副本冲突时一律返回 null 保留原生行。
    */
-  lookupAssistantMessage(messageId: string | undefined): ItemRole | null {
+  lookupAssistantMessage(messageId: string | undefined, text: string): ItemRole | null {
     if (this.disposed || !messageId) return null;
     let matched: ItemRole | null = null;
     for (const replica of this.replicas.values()) {
-      const role = replica.model.roleByMessageId.get(messageId);
-      if (!role) continue;
+      const record = replica.model.assistantByMessageId.get(messageId);
+      if (!record) continue;
+      if (record.text !== text) return null;
       if (matched) return null;
-      matched = role;
+      matched = record.role;
     }
     return matched;
   }

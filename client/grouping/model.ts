@@ -2,13 +2,14 @@ import type { AgentTimelineItem } from "@getpaseo/protocol/agent-types";
 import { getObservedReasoningDurationMs } from "./expansion";
 import {
   accumulateToolCall,
+  cachedItemTextFingerprint,
   createEmptyCounts,
   describeCurrentStep,
   formatTurnSummary,
   formatWorkSummary,
-  textFingerprint,
 } from "./summary";
 import type {
+  AssistantRoleRecord,
   CompiledGroupingModel,
   FailedToolRow,
   FoldedTurn,
@@ -409,17 +410,9 @@ export function compileGroupingModel(input: {
   const turnsByKey = new Map<string, FoldedTurn>();
 
   const roleByCallId = new Map<string, ItemRole>();
-  const roleByMessageId = new Map<string, ItemRole>();
-  const reasoningRoles: ReasoningRoleEntry[] = [];
+  const assistantByMessageId = new Map<string, AssistantRoleRecord>();
   const reasoningByFingerprint = new Map<string, ReasoningRoleEntry[]>();
   const signatureTokens: string[] = [];
-
-  // 仅允许时间线最末尾且仍在流式的 reasoning 参与流式前缀匹配。
-  const trailingEntry = entries[entries.length - 1];
-  const trailingStreamingReasoning =
-    trailingEntry && trailingEntry.item.type === "reasoning" && Boolean(trailingEntry.streaming)
-      ? trailingEntry
-      : null;
 
   const registerRole = (entry: TimelineEntry, role: ItemRole) => {
     const item = entry.item;
@@ -427,23 +420,25 @@ export function compileGroupingModel(input: {
       roleByCallId.set(item.callId, role);
       signatureTokens.push(`c:${item.callId}=${role.kind}:${"key" in role ? role.key : ""}`);
     } else if (item.type === "reasoning") {
-      const fingerprint = textFingerprint(item.text);
+      // 按 item 引用缓存已完成思考的全文指纹，避免每次重编译重复哈希历史长思考。
+      const fingerprint = cachedItemTextFingerprint(item);
       const record: ReasoningRoleEntry = {
         text: item.text,
         fingerprint,
-        streaming: Boolean(entry.streaming),
-        isTrailingStreaming: entry === trailingStreamingReasoning,
         role,
       };
-      reasoningRoles.push(record);
       const list = reasoningByFingerprint.get(fingerprint);
       if (list) list.push(record);
       else reasoningByFingerprint.set(fingerprint, [record]);
-      signatureTokens.push(`r:${entry.seqStart}=${role.kind}:${"key" in role ? role.key : ""}`);
+      // 仅在非流式（已完成）时把指纹计入结构签名，保证副本补齐文本后能触发一次重算收进组。
+      const fpPart = entry.streaming ? "streaming" : fingerprint;
+      signatureTokens.push(`r:${entry.seqStart}=${role.kind}:${"key" in role ? role.key : ""}:${fpPart}`);
     } else if (item.type === "assistant_message" && item.messageId) {
-      // assistant_message 仅在具备精确 messageId 时登记角色；无 messageId 一律保持原生。
-      roleByMessageId.set(item.messageId, role);
-      signatureTokens.push(`m:${item.messageId}=${role.kind}:${"key" in role ? role.key : ""}`);
+      // assistant_message 仅在具备精确 messageId 时登记角色与副本文本，隐藏前须与宿主原文完全一致。
+      assistantByMessageId.set(item.messageId, { role, text: item.text });
+      // 非 passthrough 回复附带文本指纹，保证缺口追平后能触发重算把暂留原生的回复收进轮次摘要。
+      const fpPart = role.kind === "passthrough" ? "" : `:${cachedItemTextFingerprint(item)}`;
+      signatureTokens.push(`m:${item.messageId}=${role.kind}:${"key" in role ? role.key : ""}${fpPart}`);
     }
   };
 
@@ -592,8 +587,7 @@ export function compileGroupingModel(input: {
     failedByKey,
     turnsByKey,
     roleByCallId,
-    roleByMessageId,
-    reasoningRoles,
+    assistantByMessageId,
     reasoningByFingerprint,
     structuralSignature: signatureTokens.join(";"),
   };

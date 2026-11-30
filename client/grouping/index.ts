@@ -162,13 +162,11 @@ export function installGrouping(client: PluginClientContext): () => void {
         id: `polish-grouping-reasoning-${suffix}`,
         query: { itemType: "reasoning" },
         transform({ item, phase }) {
+          // 裁定 1：流式思考（含空白文本）完全交给 Paseo 原生处理，不查副本、不出降级行、不隐藏。
+          if (phase === "streaming") return undefined;
           if (!item.text.trim()) return { items: [] };
-          const role = currentManager.lookupReasoning(item.text, phase);
-          // 裁定：phase === "streaming" 的思考绝不返回 []，避免未建副本的新会话流式思考被跨会话前缀错藏；
-          // 命中组内隐藏成员时先走降级可见行，待 phase 变为 complete 后再按全文精确匹配收进组。
-          if (role && !(phase === "streaming" && role.kind === "hidden")) {
-            return roleToResult(role);
-          }
+          const role = currentManager.lookupReasoning(item.text);
+          if (role) return roleToResult(role);
 
           const fallbackKey = `t-fb:${textFingerprint(item.text)}`;
           const activePrefs = getPreferences();
@@ -183,7 +181,6 @@ export function installGrouping(client: PluginClientContext): () => void {
                   data: {
                     groupKey: fallbackKey,
                     fallbackText: item.text.trim(),
-                    fallbackStreaming: phase === "streaming",
                   },
                 },
               ],
@@ -199,7 +196,6 @@ export function installGrouping(client: PluginClientContext): () => void {
                 data: {
                   groupKey: fallbackKey,
                   fallbackReasoning: item.text.trim(),
-                  fallbackStreaming: phase === "streaming",
                 },
               },
             ],
@@ -209,7 +205,7 @@ export function installGrouping(client: PluginClientContext): () => void {
     );
 
     // 仅在 turnFold=codex 时接入 assistant_message，Claude 模式完全零侵入。
-    // 只在 messageId 精确命中唯一副本时介入；无 messageId、流式或归属不明一律返回 undefined 保留原生渲染。
+    // 裁定 2：只在 messageId 精确命中唯一副本且副本文本 === 宿主原文时介入，否则保留原生行。
     if (prefs.turnFold === "codex") {
       nextCleanups.push(
         client.addTimelineTransformer({
@@ -217,7 +213,7 @@ export function installGrouping(client: PluginClientContext): () => void {
           query: { itemType: "assistant_message" },
           transform({ item, phase }) {
             if (phase === "streaming" || !item.messageId) return undefined;
-            const role = currentManager.lookupAssistantMessage(item.messageId);
+            const role = currentManager.lookupAssistantMessage(item.messageId, item.text);
             if (!role) return undefined;
             return roleToResult(role);
           },

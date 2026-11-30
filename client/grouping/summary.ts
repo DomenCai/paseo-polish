@@ -342,6 +342,8 @@ export function formatDurationMs(durationMs: number | null): string | null {
   return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
 }
 
+const fingerprintByItem = new WeakMap<object, string>();
+
 /** 基于规范化全文的双 32 位哈希指纹（长度 + 64 位十六进制），区分首尾相同但中间不同的文本。 */
 export function textFingerprint(text: string): string {
   const normalized = text.trim();
@@ -353,4 +355,13 @@ export function textFingerprint(text: string): string {
     h2 = (Math.imul(h2, 33) ^ code) >>> 0;
   }
   return `${normalized.length}:${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
+}
+
+/** 按条目对象引用缓存已完成思考的全文指纹，条目未变更时 O(1) 复用。 */
+export function cachedItemTextFingerprint(item: { text: string }): string {
+  const cached = fingerprintByItem.get(item);
+  if (cached !== undefined) return cached;
+  const computed = textFingerprint(item.text);
+  fingerprintByItem.set(item, computed);
+  return computed;
 }

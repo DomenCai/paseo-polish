@@ -22,6 +22,8 @@ export interface TimelineEntry {
   streaming?: boolean;
   /** 实时流式 reasoning / assistant_message 的按 seq 增量片段记录。 */
   liveChunks?: LiveTextChunk[];
+  /** 因 seq 缺口暂未拼入正文但已收到的最高实时序号（不丢弃较新片段，供后续追赶合并）。 */
+  pendingSeqEnd?: number;
 }
 
 export type WorkMember =
@@ -102,10 +104,12 @@ export type ItemRole =
 export interface ReasoningRoleEntry {
   text: string;
   fingerprint: string;
-  streaming: boolean;
-  /** 是否为该副本时间线最末尾正在流式输出的思考条目（前缀匹配仅允许命中此项）。 */
-  isTrailingStreaming: boolean;
   role: ItemRole;
+}
+
+export interface AssistantRoleRecord {
+  role: ItemRole;
+  text: string;
 }
 
 export interface CompiledGroupingModel {
@@ -114,8 +118,7 @@ export interface CompiledGroupingModel {
   failedByKey: ReadonlyMap<string, FailedToolRow>;
   turnsByKey: ReadonlyMap<string, FoldedTurn>;
   roleByCallId: ReadonlyMap<string, ItemRole>;
-  roleByMessageId: ReadonlyMap<string, ItemRole>;
-  reasoningRoles: readonly ReasoningRoleEntry[];
+  assistantByMessageId: ReadonlyMap<string, AssistantRoleRecord>;
   reasoningByFingerprint: ReadonlyMap<string, readonly ReasoningRoleEntry[]>;
   /** 仅编码会影响 transformer 产出的结构签名，用于决定是否需要触发宿主重算。 */
   structuralSignature: string;
