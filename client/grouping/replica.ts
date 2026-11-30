@@ -1131,6 +1131,25 @@ export class ReplicaManager {
   }
 
   /**
+   * 流式思考（phase === "streaming"）按前缀兼容认归属：
+   * 所有副本里 loading 的非空思考中，与 text 互为前缀的候选恰好一条时返回其角色，否则 null。
+   * 宿主文本与副本文本到达有先后，所以只比前缀；认错的后果仅限输出期间少显示或多显示一行“思考中”。
+   */
+  lookupStreamingReasoning(text: string): ItemRole | null {
+    if (this.disposed || !text.trim()) return null;
+    let matched: ItemRole | null = null;
+    let count = 0;
+    for (const replica of this.replicas.values()) {
+      for (const entry of replica.model.streamingReasonings) {
+        if (!entry.text.startsWith(text) && !text.startsWith(entry.text)) continue;
+        count += 1;
+        matched = entry.role;
+      }
+    }
+    return count === 1 ? matched : null;
+  }
+
+  /**
    * 按 messageId + 段全文精确匹配回复段：
    * - 被工具隔开的同 messageId 回复段各自独立，只有宿主 item.text === 段全文时才返回 matched；
    * - 副本有该 messageId 但当前没有任何段与 item.text 一致时返回 mismatch（上层只据此请求整代重算，不直接撤回容器头；本代已登记的头代内保持不变）。

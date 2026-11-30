@@ -4,10 +4,12 @@ import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { getPreferences, subscribePreferences } from "../preferences-store";
 import {
   FailedToolRenderer,
+  ThinkingLiveRenderer,
   ThinkingRenderer,
   TurnSummaryRenderer,
   WorkGroupRenderer,
   failedToolDataSchema,
+  thinkingLiveDataSchema,
   thinkingRowDataSchema,
   turnSummaryDataSchema,
   workGroupDataSchema,
@@ -23,6 +25,12 @@ const KIND_WORK_GROUP = "polish-work-group";
 const KIND_THINKING = "polish-thinking";
 const KIND_FAILED_TOOL = "polish-failed-tool";
 const KIND_TURN_SUMMARY = "polish-turn-summary";
+const KIND_THINKING_LIVE = "polish-thinking-live";
+
+/** 认不出归属的流式思考：插件自绘“思考中”占位行（只显示状态，不带身份，宿主已按源条目区分行 ID）。 */
+const THINKING_LIVE_RESULT: PluginTimelineTransformResult = {
+  items: [{ type: "plugin", id: "live", kind: KIND_THINKING_LIVE, version: 1, data: {} }],
+};
 
 function toJsonData(value: unknown): JsonValue {
   return value as JsonValue;
@@ -236,12 +244,23 @@ export function installGrouping(client: PluginClientContext): () => void {
         query: { itemType: "reasoning" },
         transform({ item, phase }) {
           markTransformEntered();
-          // 裁定 1：流式思考交回 Paseo 原生；仅当文本与本代某个已登记思考头完全相等（ready→loading）时触发整代重建。
+          // 裁定 1：流式思考不再交回原生，避免完成后原生行消失造成界面跳动。
+          // - 流式文本与本代某个已登记思考头完全相等（ready→loading）时触发整代重建（唯一允许的整代重算条件）；
+          // - 按前缀兼容唯一认出归属、且所属容器头已在本代显示：隐藏，由组头显示“思考中”；
+          // - 其余（含空白、认不出、本身是组头、容器头未显示）：占位行。流式思考永不登记容器头；
+          //   认错只影响输出期间多/少一行“思考中”，完成态仍按全文精确匹配纠正。
           if (phase === "streaming") {
             if (displayedReasoningTexts.has(item.text)) {
               triggerSuspiciousRecompute();
             }
-            return undefined;
+            const role = currentManager.lookupStreamingReasoning(item.text);
+            if (
+              role?.kind === "hidden" &&
+              displayedContainers.has(containerToken(role.agentId, role.containerKey))
+            ) {
+              return { items: [] };
+            }
+            return THINKING_LIVE_RESULT;
           }
           // 完成态空白思考直接交给原生。
           if (!item.text.trim()) return undefined;
@@ -319,6 +338,12 @@ export function installGrouping(client: PluginClientContext): () => void {
         version: 1,
         schema: thinkingRowDataSchema,
         Component: ThinkingRenderer,
+      }),
+      client.addTimelineRenderer({
+        kind: KIND_THINKING_LIVE,
+        version: 1,
+        schema: thinkingLiveDataSchema,
+        Component: ThinkingLiveRenderer,
       }),
       client.addTimelineRenderer({
         kind: KIND_FAILED_TOOL,

@@ -419,6 +419,7 @@ export function compileGroupingModel(input: {
   const roleByCallId = new Map<string, ItemRole>();
   const assistantSegmentsByMessageId = new Map<string, AssistantRoleRecord[]>();
   const reasoningByFingerprint = new Map<string, ReasoningRoleEntry[]>();
+  const streamingReasonings: ReasoningRoleEntry[] = [];
   const signatureTokens: string[] = [];
 
   const registerRole = (entry: TimelineEntry, role: ItemRole) => {
@@ -437,6 +438,7 @@ export function compileGroupingModel(input: {
       const list = reasoningByFingerprint.get(fingerprint);
       if (list) list.push(record);
       else reasoningByFingerprint.set(fingerprint, [record]);
+      if (entry.streaming && item.text.trim()) streamingReasonings.push(record);
       const fpPart = entry.streaming ? "streaming" : fingerprint;
       signatureTokens.push(`r:${entry.seqStart}=${roleSignatureSuffix(role)}:${fpPart}`);
     } else if (item.type === "assistant_message" && item.messageId) {
@@ -590,6 +592,7 @@ export function compileGroupingModel(input: {
     roleByCallId,
     assistantSegmentsByMessageId,
     reasoningByFingerprint,
+    streamingReasonings,
     structuralSignature: signatureTokens.join(";"),
   };
 }

@@ -39,6 +39,8 @@ export const thinkingRowDataSchema = z.object({
 });
 export type ThinkingRowData = z.output<typeof thinkingRowDataSchema>;
 
+export const thinkingLiveDataSchema = z.object({});
+
 export const failedToolDataSchema = z.object({
   rowKey: z.string(),
   fallbackCall: z.record(z.string(), z.unknown()).optional(),
@@ -73,6 +75,25 @@ function isToolCallLike(value: unknown): value is ToolCallTimelineItem {
     (value as { type?: unknown }).type === "tool_call" &&
     typeof (value as { callId?: unknown }).callId === "string"
   );
+}
+
+/** 手机触控：可点区域不少于 44pt，用 hitSlop 外扩，不改变视觉行高。 */
+const MIN_TOUCH_TARGET = 44;
+const SUMMARY_ROW_MIN_CONTENT = 22; // lineHeight 18 + 上下 padding 2
+const MEMBER_ROW_MIN_CONTENT = 24; // lineHeight 18 + 上下 padding 3
+
+function rowHitSlop(compact: boolean, minHeight: number, contentMin: number) {
+  if (!compact) return undefined;
+  const slop = Math.max(0, Math.ceil((MIN_TOUCH_TARGET - Math.max(minHeight, contentMin)) / 2));
+  return { top: slop, bottom: slop };
+}
+
+function summaryHitSlop(compact: boolean, tokens: SkeletonTokens) {
+  return rowHitSlop(compact, tokens.workRowHeight, SUMMARY_ROW_MIN_CONTENT);
+}
+
+function memberHitSlop(compact: boolean, tokens: SkeletonTokens) {
+  return rowHitSlop(compact, Math.max(24, tokens.workRowHeight - 2), MEMBER_ROW_MIN_CONTENT);
 }
 
 // --- 成员行（第二层 + 第三层详情） -----------------------------------------
@@ -115,6 +136,7 @@ function MemberToolRow({
     <View style={styles.memberItem}>
       <Pressable
         accessibilityRole="button"
+        hitSlop={memberHitSlop(compact, tokens)}
         onPress={handlePress}
         onHoverIn={() => setHovered(true)}
         onHoverOut={() => setHovered(false)}
@@ -219,6 +241,7 @@ function MemberReasoningRow({
     <View style={styles.memberItem}>
       <Pressable
         accessibilityRole="button"
+        hitSlop={memberHitSlop(compact, tokens)}
         onPress={handlePress}
         onHoverIn={() => setHovered(true)}
         onHoverOut={() => setHovered(false)}
@@ -318,6 +341,7 @@ function WorkGroupBlock({
     <View style={styles.rowRoot}>
       <Pressable
         accessibilityRole="button"
+        hitSlop={summaryHitSlop(compact, tokens)}
         onPress={toggleExpanded}
         onHoverIn={() => setHovered(true)}
         onHoverOut={() => setHovered(false)}
@@ -344,7 +368,7 @@ function WorkGroupBlock({
         </ShimmerText>
 
         {failureBadge ? (
-          <Text style={[styles.failureTag, { color: theme.colors.statusDanger }]}>
+          <Text numberOfLines={1} style={[styles.failureTag, { color: theme.colors.statusDanger }]}>
             · {failureBadge}
           </Text>
         ) : null}
@@ -405,11 +429,16 @@ function ThinkingBlock({
   group,
   theme,
   tokens,
+  compact,
+  inert = false,
 }: {
   agentId: string;
   group: ThinkingGroup;
   theme: PluginTheme;
   tokens: SkeletonTokens;
+  compact: boolean;
+  /** 占位行：只显示状态，不响应点击也不展开。 */
+  inert?: boolean;
 }) {
   const [expanded, toggleExpanded] = useExpanded(agentId, group.key);
   const [hovered, setHovered] = useState(false);
@@ -425,6 +454,8 @@ function ThinkingBlock({
     <View style={styles.rowRoot}>
       <Pressable
         accessibilityRole="button"
+        hitSlop={summaryHitSlop(compact, tokens)}
+        disabled={inert}
         onPress={toggleExpanded}
         onHoverIn={() => setHovered(true)}
         onHoverOut={() => setHovered(false)}
@@ -433,7 +464,7 @@ function ThinkingBlock({
           {
             minHeight: tokens.workRowHeight,
             borderRadius: tokens.controlRadius,
-            backgroundColor: hovered ? theme.colors.surface1 : "transparent",
+            backgroundColor: hovered && !inert ? theme.colors.surface1 : "transparent",
           },
         ]}
       >
@@ -448,7 +479,7 @@ function ThinkingBlock({
           {label}
         </ShimmerText>
         <Icon
-          name={expanded ? "ChevronDown" : "ChevronRight"}
+          name={expanded && !inert ? "ChevronDown" : "ChevronRight"}
           size={13}
           color={theme.colors.foregroundMuted}
         />
@@ -498,6 +529,7 @@ function FailedToolBlock({
     <View style={styles.rowRoot}>
       <Pressable
         accessibilityRole="button"
+        hitSlop={summaryHitSlop(compact, tokens)}
         onPress={handlePress}
         onHoverIn={() => setHovered(true)}
         onHoverOut={() => setHovered(false)}
@@ -574,6 +606,7 @@ function FoldedTurnBlock({
     <View style={styles.rowRoot}>
       <Pressable
         accessibilityRole="button"
+        hitSlop={summaryHitSlop(compact, tokens)}
         onPress={toggleExpanded}
         onHoverIn={() => setHovered(true)}
         onHoverOut={() => setHovered(false)}
@@ -596,7 +629,7 @@ function FoldedTurnBlock({
           {turn.summaryText}
         </Text>
         {turn.failedCount > 0 ? (
-          <Text style={[styles.failureTag, { color: theme.colors.statusDanger }]}>
+          <Text numberOfLines={1} style={[styles.failureTag, { color: theme.colors.statusDanger }]}>
             · {turn.failedCount} failed
           </Text>
         ) : null}
@@ -637,6 +670,7 @@ function FoldedTurnBlock({
                   group={part}
                   theme={theme}
                   tokens={tokens}
+                  compact={compact}
                 />
               );
             }
@@ -731,6 +765,7 @@ export function ThinkingRenderer({
   agentId,
   item,
   theme,
+  layout,
 }: PluginTimelineItemProps<ThinkingRowData>) {
   const state = useReplicaRow(agentId, "thinking", item.data.groupKey);
   const tokens = useSkeletonTokens();
@@ -743,7 +778,48 @@ export function ThinkingRenderer({
 
   if (!group) return null;
 
-  return <ThinkingBlock agentId={agentId} group={group} theme={theme} tokens={tokens} />;
+  return (
+    <ThinkingBlock
+      agentId={agentId}
+      group={group}
+      theme={theme}
+      tokens={tokens}
+      compact={layout.compact}
+    />
+  );
+}
+
+const LIVE_THINKING_GROUP: ThinkingGroup = {
+  kind: "thinking",
+  key: "live",
+  turnKey: "",
+  combinedText: "",
+  streaming: true,
+  durationMs: null,
+};
+
+/**
+ * 流式思考认不出归属时的占位行：复用运行中的 ThinkingBlock 外观（与运行中组头、运行中独立 Thought 行
+ * 同高同字号同闪光文案），不显示思考内容。挂载时顺便建立该 agent 的副本（与降级行一致），
+ * 副本就绪后宿主重算会把它换成隐藏或正式行。
+ */
+export function ThinkingLiveRenderer({
+  agentId,
+  theme,
+  layout,
+}: PluginTimelineItemProps<z.output<typeof thinkingLiveDataSchema>>) {
+  useReplicaRow(agentId, "thinking", LIVE_THINKING_GROUP.key);
+  const tokens = useSkeletonTokens();
+  return (
+    <ThinkingBlock
+      agentId={agentId}
+      group={LIVE_THINKING_GROUP}
+      theme={theme}
+      tokens={tokens}
+      compact={layout.compact}
+      inert
+    />
+  );
 }
 
 export function FailedToolRenderer({
@@ -843,6 +919,7 @@ const styles = StyleSheet.create({
     fontWeight: "400",
   },
   failureTag: {
+    flexShrink: 0,
     fontSize: 12,
     lineHeight: 18,
     fontWeight: "500",
@@ -876,7 +953,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 18,
     fontWeight: "500",
-    flexShrink: 0,
+    flexShrink: 1,
   },
   memberTarget: {
     flex: 1,

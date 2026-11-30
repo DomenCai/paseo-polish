@@ -58,7 +58,7 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
           />
           <SettingsSelect
             label="思考过程"
-            hint={pluginGrouping ? "收起的思考内容 Ctrl+F 搜不到" : pluginOnlyHint}
+            hint={pluginGrouping ? "输出期间只显示“Thinking…”，完成后收起；收起的思考内容 Ctrl+F 搜不到" : pluginOnlyHint}
             disabled={!pluginGrouping}
             value={values.thinking}
             options={[

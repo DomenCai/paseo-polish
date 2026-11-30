@@ -122,6 +122,8 @@ export interface CompiledGroupingModel {
   /** 按 messageId 分组的回复段列表：被其他条目隔开的同 ID 段各自独立成项。 */
   assistantSegmentsByMessageId: ReadonlyMap<string, readonly AssistantRoleRecord[]>;
   reasoningByFingerprint: ReadonlyMap<string, readonly ReasoningRoleEntry[]>;
+  /** 副本里状态为 loading 的非空思考（文本是当前副本已收到的前缀），供流式思考按前缀兼容认归属。 */
+  streamingReasonings: readonly ReasoningRoleEntry[];
   /** 仅编码会影响 transformer 产出的结构签名，用于决定是否需要触发宿主重算。 */
   structuralSignature: string;
 }
