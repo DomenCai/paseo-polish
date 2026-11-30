@@ -129,11 +129,12 @@ function buildCss(skeleton: Preferences["skeleton"]): string {
   const internalDividerDark = t.hairlineDividers ? "rgb(255 255 255 / 7%)" : "transparent";
   const internalDividerLight = t.hairlineDividers ? "rgb(0 0 0 / 7%)" : "transparent";
 
-  // Claude 骨架正文衬线体：特异性 (1, 6+, 1) 压过 Paseo 全局字体锁 (1, 2, 0)，同时排除代码与等宽区域。
+  // Claude 骨架正文衬线体：带 !important 压过 Markdown 段落的内联 font-family 与 Paseo 全局字体锁，
+  // 覆盖段落、列表及 strong/em 等行内元素，同时排除所有代码与等宽区域。
   const serifRule = t.bodyFontFamily
     ? `
-#root [data-testid="assistant-message"] :is(p, li, blockquote, h1, h2, h3, h4, h5, h6, span, div):not([data-pmono]):not([data-pmono] *):not(code):not(code *):not(pre):not(pre *):not([data-paseo-markdown-tag="code"]):not([data-paseo-markdown-tag="pre"]):not([data-paseo-markdown-tag="pre"] *) {
-  font-family: ${t.bodyFontFamily};
+#root [data-testid="assistant-message"] *:not([data-pmono]):not([data-pmono] *):not(code):not(code *):not(pre):not(pre *):not([data-paseo-markdown-tag="code"]):not([data-paseo-markdown-tag="code"] *):not([data-paseo-markdown-tag="pre"]):not([data-paseo-markdown-tag="pre"] *) {
+  font-family: ${t.bodyFontFamily} !important;
   letter-spacing: 0.005em;
 }
 `
@@ -230,13 +231,12 @@ ${workRows} > div:first-child:hover {
   background-color: var(--polish-row-hover) !important;
 }
 
-/* 收起左侧 22px 图标槽（仅当该子节点确含 SVG 图标时生效，结构变化自动退回原生） */
-${workRows} > div:first-child > div:first-child > div:first-child:has(svg) {
+/* 收起左侧 22px 图标槽（仅作用于含 SVG 的精确图标槽，失配时退回原生） */
+${workRows} > div:first-child > [role="button"] > div:first-child:has(svg) {
   max-width: 0 !important;
   margin-right: 0 !important;
   opacity: 0 !important;
   overflow: hidden !important;
-  pointer-events: none !important;
 }
 
 /* 末尾补 ›，展开时旋 90°；挂在 labelRow 末尾以便紧贴文案且不影响 shimmer */
@@ -258,8 +258,8 @@ ${workRows} > div:first-child > [role="button"][aria-expanded="true"] > div:last
   opacity: 0.85;
 }
 
-/* hover 时文字变亮，排除运行中 shimmer 覆盖层 */
-${workRows} > div:first-child:hover :is(div, span):not([style*="paseo-toolcall-shimmer"]) {
+/* hover 时文字变亮（不加 !important，保留运行中 shimmer 的内联透明填充与动画） */
+${workRows} > div:first-child:hover :is(div, span) {
   color: var(--polish-fg-bright);
   transition: color 150ms ease;
 }
