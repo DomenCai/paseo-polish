@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon, Markdown, ScrollView, copyText } from "@getpaseo/plugin/client/ui";
+import { Icon, Markdown, copyText } from "@getpaseo/plugin/client/ui";
 import type { ToolCallDetail, ToolCallTimelineItem } from "@getpaseo/protocol/agent-types";
 import type { SkeletonTokens } from "../../look/tokens";
 import { formatErrorText } from "../summary";
@@ -10,8 +10,6 @@ interface ToolDetailViewProps {
   call: ToolCallTimelineItem;
   theme: PluginTheme;
   tokens: SkeletonTokens;
-  /** 桌面内嵌限高；Modal 内不设限高。 */
-  inModal?: boolean;
 }
 
 const MONO_FONT = Platform.select({
@@ -69,13 +67,11 @@ function CodeBlock({
   content,
   theme,
   radius,
-  maxHeight,
 }: {
   label?: string;
   content: string;
   theme: PluginTheme;
   radius: number;
-  maxHeight?: number;
 }) {
   const [copied, setCopied] = useState(false);
   const { text } = useMemo(() => truncateText(content), [content]);
@@ -114,11 +110,7 @@ function CodeBlock({
           </Pressable>
         </View>
       ) : null}
-      <ScrollView
-        style={maxHeight ? { maxHeight } : undefined}
-        nestedScrollEnabled
-        horizontal={false}
-      >
+      <View>
         <Text
           selectable
           style={[
@@ -131,7 +123,7 @@ function CodeBlock({
         >
           {text}
         </Text>
-      </ScrollView>
+      </View>
     </View>
   );
 }
@@ -141,13 +133,11 @@ function DiffBlock({
   lines,
   theme,
   radius,
-  maxHeight,
 }: {
   filePath: string;
   lines: DiffLine[];
   theme: PluginTheme;
   radius: number;
-  maxHeight?: number;
 }) {
   return (
     <View
@@ -165,7 +155,7 @@ function DiffBlock({
           {filePath}
         </Text>
       </View>
-      <ScrollView style={maxHeight ? { maxHeight } : undefined} nestedScrollEnabled>
+      <View>
         {lines.slice(0, 400).map((line, index) => {
           const color =
             line.kind === "add"
@@ -196,7 +186,7 @@ function DiffBlock({
             … {lines.length - 400} more lines
           </Text>
         ) : null}
-      </ScrollView>
+      </View>
     </View>
   );
 }
@@ -205,7 +195,6 @@ function renderDetailBody(
   call: ToolCallTimelineItem,
   theme: PluginTheme,
   radius: number,
-  maxHeight: number | undefined,
 ) {
   const detail: ToolCallDetail = call.detail;
   switch (detail.type) {
@@ -219,10 +208,10 @@ function renderDetailBody(
       return (
         <View style={styles.sectionStack}>
           {detail.command ? (
-            <CodeBlock label={header} content={detail.command} theme={theme} radius={radius} maxHeight={100} />
+            <CodeBlock label={header} content={detail.command} theme={theme} radius={radius} />
           ) : null}
           {detail.output ? (
-            <CodeBlock label="Output" content={detail.output} theme={theme} radius={radius} maxHeight={maxHeight} />
+            <CodeBlock label="Output" content={detail.output} theme={theme} radius={radius} />
           ) : call.status === "running" ? (
             <Text style={[styles.metaHint, { color: theme.colors.foregroundMuted }]}>Running…</Text>
           ) : null}
@@ -242,7 +231,7 @@ function renderDetailBody(
             {range}
           </Text>
           {detail.content ? (
-            <CodeBlock content={detail.content} theme={theme} radius={radius} maxHeight={maxHeight} />
+            <CodeBlock content={detail.content} theme={theme} radius={radius} />
           ) : null}
         </View>
       );
@@ -265,7 +254,6 @@ function renderDetailBody(
           lines={lines}
           theme={theme}
           radius={radius}
-          maxHeight={maxHeight}
         />
       );
     }
@@ -277,7 +265,7 @@ function renderDetailBody(
             {detail.filePath}
           </Text>
           {detail.content ? (
-            <CodeBlock label="写入内容" content={detail.content} theme={theme} radius={radius} maxHeight={maxHeight} />
+            <CodeBlock label="写入内容" content={detail.content} theme={theme} radius={radius} />
           ) : null}
         </View>
       );
@@ -299,7 +287,6 @@ function renderDetailBody(
               content={detail.filePaths.join("\n")}
               theme={theme}
               radius={radius}
-              maxHeight={maxHeight}
             />
           ) : null}
           {detail.webResults && detail.webResults.length > 0 ? (
@@ -308,11 +295,10 @@ function renderDetailBody(
               content={detail.webResults.map((r) => `${r.title}\n${r.url}`).join("\n\n")}
               theme={theme}
               radius={radius}
-              maxHeight={maxHeight}
             />
           ) : null}
           {detail.content ? (
-            <CodeBlock label="Matches" content={detail.content} theme={theme} radius={radius} maxHeight={maxHeight} />
+            <CodeBlock label="Matches" content={detail.content} theme={theme} radius={radius} />
           ) : null}
         </View>
       );
@@ -326,7 +312,7 @@ function renderDetailBody(
             {typeof detail.code === "number" ? ` · ${detail.code}` : ""}
           </Text>
           {detail.result ? (
-            <CodeBlock label="Response" content={detail.result} theme={theme} radius={radius} maxHeight={maxHeight} />
+            <CodeBlock label="Response" content={detail.result} theme={theme} radius={radius} />
           ) : null}
         </View>
       );
@@ -345,11 +331,10 @@ function renderDetailBody(
                 .join("\n")}
               theme={theme}
               radius={radius}
-              maxHeight={140}
             />
           ) : null}
           {detail.log ? (
-            <CodeBlock label="Log" content={detail.log} theme={theme} radius={radius} maxHeight={maxHeight} />
+            <CodeBlock label="Log" content={detail.log} theme={theme} radius={radius} />
           ) : null}
         </View>
       );
@@ -361,7 +346,7 @@ function renderDetailBody(
             {detail.branchName} · {detail.worktreePath}
           </Text>
           {detail.log ? (
-            <CodeBlock label="Setup log" content={detail.log} theme={theme} radius={radius} maxHeight={maxHeight} />
+            <CodeBlock label="Setup log" content={detail.log} theme={theme} radius={radius} />
           ) : null}
         </View>
       );
@@ -380,7 +365,6 @@ function renderDetailBody(
           content={detail.text}
           theme={theme}
           radius={radius}
-          maxHeight={maxHeight}
         />
       ) : null;
 
@@ -390,10 +374,10 @@ function renderDetailBody(
       return (
         <View style={styles.sectionStack}>
           {inputStr ? (
-            <CodeBlock label="Input" content={inputStr} theme={theme} radius={radius} maxHeight={140} />
+            <CodeBlock label="Input" content={inputStr} theme={theme} radius={radius} />
           ) : null}
           {outputStr ? (
-            <CodeBlock label="Output" content={outputStr} theme={theme} radius={radius} maxHeight={maxHeight} />
+            <CodeBlock label="Output" content={outputStr} theme={theme} radius={radius} />
           ) : null}
         </View>
       );
@@ -402,10 +386,9 @@ function renderDetailBody(
 }
 
 /** 第三层工具调用详情视图，桌面就地展开和手机 Modal 共用。 */
-export function ToolDetailView({ call, theme, tokens, inModal = false }: ToolDetailViewProps) {
+export function ToolDetailView({ call, theme, tokens }: ToolDetailViewProps) {
   const errorText = call.status === "failed" ? formatErrorText(call.error) : "";
   const radius = Math.max(6, tokens.controlRadius - 2);
-  const maxHeight = inModal ? undefined : 240;
 
   return (
     <View style={styles.container}>
@@ -425,7 +408,7 @@ export function ToolDetailView({ call, theme, tokens, inModal = false }: ToolDet
           </Text>
         </View>
       ) : null}
-      {renderDetailBody(call, theme, radius, maxHeight)}
+      {renderDetailBody(call, theme, radius)}
     </View>
   );
 }

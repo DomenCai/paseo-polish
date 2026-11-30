@@ -1,8 +1,8 @@
-import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Pressable, StyleSheet, Text, View, type ScrollView as NativeScrollView } from "react-native";
+import React, { useEffect, useState, useSyncExternalStore } from "react";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginTimelineItemProps } from "@getpaseo/plugin/client";
-import { Icon, Markdown, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
+import { Icon, Markdown, Modal } from "@getpaseo/plugin/client/ui";
 import type { ToolCallTimelineItem } from "@getpaseo/protocol/agent-types";
 import { z } from "zod";
 import { SKELETON_TOKENS, type SkeletonTokens } from "../../look/tokens";
@@ -23,6 +23,7 @@ import type {
   WorkGroup,
   WorkMember,
 } from "../types";
+import { ClampedContent } from "./clamped";
 import { ShimmerText } from "./shimmer-text";
 import { ToolDetailView } from "./tool-detail";
 
@@ -189,7 +190,9 @@ function MemberToolRow({
 
       {!compact && expanded ? (
         <View style={styles.memberDetailInline}>
-          <ToolDetailView call={call} theme={theme} tokens={tokens} />
+          <ClampedContent agentId={agentId} rowKey={rowKey} theme={theme}>
+            <ToolDetailView call={call} theme={theme} tokens={tokens} />
+          </ClampedContent>
         </View>
       ) : null}
 
@@ -200,7 +203,7 @@ function MemberToolRow({
           onOpenChange={(open) => setExpanded(agentId, rowKey, open)}
         >
           <Modal.Content>
-            <ToolDetailView call={call} theme={theme} tokens={tokens} inModal />
+            <ToolDetailView call={call} theme={theme} tokens={tokens} />
           </Modal.Content>
         </Modal>
       ) : null}
@@ -279,7 +282,9 @@ function MemberReasoningRow({
 
       {!compact && expanded ? (
         <View style={styles.reasoningBodyInline}>
-          <Markdown>{member.text}</Markdown>
+          <ClampedContent agentId={agentId} rowKey={member.key} theme={theme} disabled={member.streaming}>
+            <Markdown>{member.text}</Markdown>
+          </ClampedContent>
         </View>
       ) : null}
 
@@ -315,9 +320,6 @@ function WorkGroupBlock({
 }) {
   const [expanded, toggleExpanded] = useExpanded(agentId, group.key);
   const [hovered, setHovered] = useState(false);
-  const scrollRef = useRef<NativeScrollView | null>(null);
-  const lastMemberCountRef = useRef(group.members.length);
-
   const isRunning = group.status === "running";
   const headerText = isRunning
     ? (group.currentStep ?? "Working…")
@@ -325,17 +327,6 @@ function WorkGroupBlock({
 
   const failureBadge =
     !isRunning && group.failedCount > 0 ? `${group.failedCount} failed` : null;
-
-  const handleMemberContentSizeChange = () => {
-    if (!isRunning) {
-      lastMemberCountRef.current = group.members.length;
-      return;
-    }
-    if (group.members.length > lastMemberCountRef.current) {
-      lastMemberCountRef.current = group.members.length;
-      scrollRef.current?.scrollToEnd({ animated: false });
-    }
-  };
 
   return (
     <View style={styles.rowRoot}>
@@ -389,12 +380,7 @@ function WorkGroupBlock({
               : { backgroundColor: theme.colors.surface1, borderRadius: tokens.controlRadius, paddingVertical: 6, paddingHorizontal: 8 },
           ]}
         >
-          <ScrollView
-            ref={scrollRef}
-            style={styles.memberScroll}
-            nestedScrollEnabled
-            onContentSizeChange={handleMemberContentSizeChange}
-          >
+          <ClampedContent agentId={agentId} rowKey={group.key} theme={theme} disabled={isRunning}>
             {group.members.map((member) =>
               member.kind === "tool_call" ? (
                 <MemberToolRow
@@ -417,7 +403,7 @@ function WorkGroupBlock({
                 />
               ),
             )}
-          </ScrollView>
+          </ClampedContent>
         </View>
       ) : null}
     </View>
@@ -494,7 +480,9 @@ function ThinkingBlock({
               : { backgroundColor: theme.colors.surface1, borderRadius: tokens.controlRadius, paddingVertical: 8, paddingHorizontal: 10 },
           ]}
         >
-          <Markdown>{group.combinedText}</Markdown>
+          <ClampedContent agentId={agentId} rowKey={group.key} theme={theme} disabled={group.streaming}>
+            <Markdown>{group.combinedText}</Markdown>
+          </ClampedContent>
         </View>
       ) : null}
     </View>
@@ -567,7 +555,9 @@ function FailedToolBlock({
               : { backgroundColor: theme.colors.surface1, borderRadius: tokens.controlRadius, padding: 8 },
           ]}
         >
-          <ToolDetailView call={row.call} theme={theme} tokens={tokens} />
+          <ClampedContent agentId={agentId} rowKey={row.key} theme={theme}>
+            <ToolDetailView call={row.call} theme={theme} tokens={tokens} />
+          </ClampedContent>
         </View>
       ) : null}
 
@@ -578,7 +568,7 @@ function FailedToolBlock({
           onOpenChange={(open) => setExpanded(agentId, row.key, open)}
         >
           <Modal.Content>
-            <ToolDetailView call={row.call} theme={theme} tokens={tokens} inModal />
+            <ToolDetailView call={row.call} theme={theme} tokens={tokens} />
           </Modal.Content>
         </Modal>
       ) : null}
@@ -935,9 +925,6 @@ const styles = StyleSheet.create({
     marginLeft: 6,
     paddingLeft: 12,
     gap: 8,
-  },
-  memberScroll: {
-    maxHeight: 400,
   },
   memberItem: {
     width: "100%",

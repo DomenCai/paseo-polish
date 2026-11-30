@@ -24,6 +24,13 @@ export interface SkeletonTokens {
   hairlineDividers: boolean;
 }
 
+/**
+ * 展开内容的最大显示高度（px）。超过时裁切并显示 Show more，而不是内部滚动：
+ * 嵌套竖向滚动在平板等客户端上与聊天外层滚动冲突。约 480px 约半屏多，
+ * 足够看清一段内容又不会把聊天顶出视口。
+ */
+export const CLAMP_MAX_HEIGHT = 480;
+
 const SERIF_STACK = '"Iowan Old Style", "Charter", "Georgia", "Songti SC", serif';
 
 export const SKELETON_TOKENS: Record<Preferences["skeleton"], SkeletonTokens> = {
