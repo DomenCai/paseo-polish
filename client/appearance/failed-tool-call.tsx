@@ -327,6 +327,31 @@ export function createFailedToolCallController(
   });
 
   let removeTransformer: (() => void | Promise<void>) | null = null;
+  let desiredEnabled = false;
+  let disposed = false;
+  let syncToken = 0;
+
+  const registerTransformer = () => {
+    if (removeTransformer) return;
+    removeTransformer = client.addTimelineTransformer({
+      id: FAILED_TOOL_CALL_TRANSFORMER_ID,
+      query: { itemType: "tool_call" },
+      transform({ item }) {
+        if (item.status !== "failed") return undefined;
+        return {
+          items: [
+            {
+              type: "plugin",
+              id: `polish-failed:${item.callId}`,
+              kind: FAILED_TOOL_CALL_KIND,
+              version: 1,
+              data: toFailedRowData(item),
+            },
+          ],
+        };
+      },
+    });
+  };
 
   const unregisterTransformer = () => {
     if (!removeTransformer) return;
@@ -338,31 +363,28 @@ export function createFailedToolCallController(
   return {
     sync(prefs) {
       // 仅在原生分组且开启失败上浮时注册；grouping=plugin 时由 V2 接管，严禁同时注册。
+      // 注销同步执行，注册延后到当前偏好广播的微任务之后，确保从 plugin 切回 native 时
+      // V2 的同步注销先完成，注册表不会出现两者并存的中间态。
       const shouldEnable = prefs.grouping === "native" && prefs.surfaceFailures;
-      if (shouldEnable && !removeTransformer) {
-        removeTransformer = client.addTimelineTransformer({
-          id: FAILED_TOOL_CALL_TRANSFORMER_ID,
-          query: { itemType: "tool_call" },
-          transform({ item }) {
-            if (item.status !== "failed") return undefined;
-            return {
-              items: [
-                {
-                  type: "plugin",
-                  id: `polish-failed:${item.callId}`,
-                  kind: FAILED_TOOL_CALL_KIND,
-                  version: 1,
-                  data: toFailedRowData(item),
-                },
-              ],
-            };
-          },
-        });
-      } else if (!shouldEnable && removeTransformer) {
+      desiredEnabled = shouldEnable;
+      syncToken += 1;
+
+      if (!shouldEnable) {
         unregisterTransformer();
+        return;
       }
+
+      if (removeTransformer) return;
+      const scheduledToken = syncToken;
+      void Promise.resolve().then(() => {
+        if (disposed || !desiredEnabled || scheduledToken !== syncToken) return;
+        registerTransformer();
+      });
     },
     dispose() {
+      disposed = true;
+      desiredEnabled = false;
+      syncToken += 1;
       unregisterTransformer();
       void removeRenderer();
     },
