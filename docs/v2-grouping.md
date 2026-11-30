@@ -26,7 +26,9 @@
    - **硬性不变量**：只有明确确认归属、内容一致、且所属容器头已在本代 transformer 中成功显示时才允许返回 `{ items: [] }`；否则保留原生行。
      - `tool_call`：仅在 `callId` 精确命中唯一副本时介入（未建副本时输出降级插件行用于拿 `agentId` 初始化副本）；命中 `hidden` 时仅当其容器头已在本代显示才返回 `[]`，否则返回 `undefined` 保留原生。
      - `assistant_message`：仅在 `turnFold=codex`、具备 `messageId` 并精确命中对应段且副本文本 `=== item.text` 时介入（被其他条目隔开的同 ID 回复段各自独立）；未命中或失配返回 `undefined` 保留原生。
-     - `reasoning`：`phase==="streaming"` 及空白思考一律返回 `undefined` 交给 Paseo 原生处理；`phase==="complete"` 非空思考仅在副本文本 `=== item.text` 且唯一确定时介入，未命中直接返回 `undefined` 交给原生。
+     - `reasoning`：
+       - `phase==="complete"` 非空思考仅在副本文本 `=== item.text` 且唯一确定时介入，未命中直接返回 `undefined` 交给原生；空白完成态思考交给原生。
+       - `phase==="streaming"` 不再交给原生（否则完成后原生行消失、界面会跳）。按副本里 loading 的非空思考与 `item.text` 前缀兼容（互为前缀）认归属：全部副本中恰好一条兼容，且其角色是 `hidden`、所属容器头已在本代登记，返回 `{ items: [] }`，由组头（或独立 Thought 行）显示运行中的 “Thinking…”；其余情况（空白、认不出、多条兼容、本身是组头、容器头本代未显示）返回插件自绘占位行 `polish-thinking-live`，只显示状态不显示内容。流式思考永不登记容器头；认错的后果只限输出期间多显示或少显示一行 “Thinking…”，完成后按全文精确匹配纠正，不会永久隐藏。
      - **可疑失效整代重建（不做单个撤回）**：本代容器头登记集合代内只增不减，仅在新一代开始时清空重建；当出现可疑失效信号（完成态 `reasoning` 未命中且本代已登记思考头、完成态 `assistant_message` 未命中且本代已登记同 `messageId` 头、流式 `reasoning` 与本代已登记思考头全文完全相等、或已登记 `tool_call` 头校验失败）时，安排一次节流（80ms）整代重建。不用文本签名或 `item` 对象去重（`transform` 只拿到 `{ item, phase }`，没有行身份；宿主每次投影都经 `cloneAndFreeze` 新建对象，见 `projection.ts:89`，`WeakSet` 防不住重放）。改为区分“本代首轮回放”：新 transformer 的宿主缓存为空，同根、未挂起的视图会在同一同步批次里把当前全部行从头过一遍，结果与再重算一次完全相同，因此首轮回放（首个 `transform` 调用到其后的微任务）内的可疑事件不请求重算；此后到达的任何宿主行更新，只要构成可疑事件（即使文本与此前相同）都在一个节流周期内触发整代重算。同一组宿主输入不变时，一次重算后即停。已知代价：若同一代内不同视图的回放被宿主拆到不同任务，后到视图的回放会被当作新更新；已确认的情形是 Web 上被 `Freeze` 冻结的标签页恢复可见时会多做一次重算，随后停止。
    - **引导机制**：未建副本的会话通过首条未命中 `tool_call` 降级插件行挂载拿到 `agentId` 建立副本；工作组降级行（`g:<callId>`）收敛为正式行时，将用户点过的展开状态按点击先后序号迁移到正式键（始终以最近一次点击为准）。向上翻深历史时，降级行随 `oldestSeq` 推进按游标持续向前补齐直到命中或达到 25 页上限。
 4. **实时跳动**：
@@ -56,7 +58,9 @@
 - `components/`：
   - `shimmer-text.tsx`：跨平台 `Animated.Text` 运行中微光动画。
   - `tool-detail.tsx`：第三层详情视图（shell、read、edit diff、write 明确标注“写入内容”、search、fetch、sub_agent、worktree_setup、plan、unknown JSON、错误横幅）。
-  - `rows.tsx`：4 个宿主 Renderer（`polish-work-group`、`polish-thinking`、`polish-failed-tool`、`polish-turn-summary`），使用按行订阅 `useReplicaRow` 与统一展开记忆，不加负边距。
+  - `rows.tsx`：5 个宿主 Renderer（`polish-work-group`、`polish-thinking`、`polish-thinking-live`、`polish-failed-tool`、`polish-turn-summary`），使用按行订阅 `useReplicaRow` 与统一展开记忆，不加负边距。
+    - `polish-thinking-live` 占位行直接复用运行中的 `ThinkingBlock`（不可点击），与运行中组头、运行中独立 Thought 行同高同字号同闪光文案；挂载时通过 `useReplicaRow` 持有并按需创建该 agent 的副本，做法与 `tool_call` 降级行一致。
+    - 手机触控：`layout.compact` 时所有可点的插件自绘行（组头、组成员、思考、轮次摘要、失败行）用 `hitSlop` 外扩到不少于 44pt，不改视觉行高；文案一律 `numberOfLines={1}` 省略，不换行撑高。
 - `index.ts`：`installGrouping(client)` 入口，互斥启停、双 ID 交替节流重算与全量重算窗口标记（`beginFullRecomputePass`）。
 
 ### 复杂度与长会话实测
@@ -76,10 +80,10 @@
 
 - 每个打开的会话会额外拉取一次时间线（首屏 150 条）并保持实时订阅；不会扫描未打开的其他会话。
 - 新工具调用先于插件订阅到达时，可能短暂单独成行再收进工作组。
-- 流式思考完成前以 Paseo 原生思考行显示，完成后再按全文精确匹配收进组或显示为独立 Thought 行。
+- 流式思考输出期间的归属判断只看前缀兼容，可能认错：只有部分会话建了副本时，另一会话的思考可能在输出期间被误隐藏（完成后按全文精确匹配纠正，内容不丢）；认不出时显示一行 “Thinking…” 占位而不是思考内容。用户很少在输出期间看思考，所以接受这一点，换取完成时界面不跳动。
 - 从可疑容器头失效事件到整代重算完成之间（一个节流周期，约 80ms），可能短暂出现“头已退回原生、成员仍隐藏”。
 - 跨插话（steer）的同一回复可能不折叠（副本按段切分、原文保持可见）。
-- 完全没有工具调用的纯回复/纯思考会话没有未命中 `tool_call` 降级行可获取 `agentId`，因此不会建立副本，Codex 折叠与思考分组在该会话里不生效、保持原生显示。
+- 没有工具调用的会话没有 `tool_call` 降级行，但流式思考占位行同样会拿到 `agentId` 建立副本；纯回复会话仍不建副本。没有工具和思考时，Codex 风与 Claude 风本来就没有区别，所以不算代价；只有一轮里出现多段回复时两者才不同，该情形很少见，且未建副本时保持原生显示（Claude 风效果）。
 - 剩余极小概率风险：当两个会话出现完全相同的完成态思考文本且其中一个尚未建立副本时，该条完成态思考可能按已建副本会话的角色处理。
 - 深历史分页单次打开最多连续向前补拉 25 页（约 5000 条），更早的历史行保持单条降级显示，不影响继续浏览。
 - 被收起的组成员、思考和 Codex 模式被折叠的中间回复，原生 Ctrl+F 搜不到。
