@@ -140,7 +140,12 @@ function buildCss(skeleton: Preferences["skeleton"]): string {
 `
     : "";
 
-  const fileLink = `[data-testid="assistant-message"] :is(a[href^="file:"], a[data-paseo-markdown-recognized-link]:is(:not([href^="/"]), [href*="."]):not([href^="http"], [href^="#"], [href^="mailto:"]))`;
+  // 文件链接判据（均限定在回复正文内，属性值比较不区分大小写）：
+  // 1) file: 协议；
+  // 2) 其余 href 不是 http:/https:/mailto:/#，且不含 ://，覆盖显式相对路径、绝对路径与被识别的路径；
+  //    以 / 开头时只有一段的命令（/review）与根目录文件在 CSS 里无法区分，退而要求含 . 或 :。
+  const notWebLink = `:not([href^="http:" i], [href^="https:" i], [href^="mailto:" i], [href^="#"], [href*="://"])`;
+  const fileLink = `[data-testid="assistant-message"] a:is([href^="file:" i], ${notWebLink}:is(:not([href^="/"]), [href*="."], [href*=":"]))`;
   const fileIcon = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z'/%3E%3Cpath d='M14 2v6h6'/%3E%3C/svg%3E")`;
 
   const workRows = `:is([data-testid="tool-call-group"], [data-testid="tool-call-badge"], [data-testid="turn-summary"])`;
@@ -155,7 +160,7 @@ html[${SCHEME_ATTR}="dark"] {
   --polish-fg-bright: var(--colors-foreground, #f3f4f6);
   --polish-code-border: rgb(255 255 255 / 7%);
   --polish-inline-code-bg: color-mix(in srgb, var(--colors-foreground, #ffffff) 10%, transparent);
-  --polish-file-link-bg: color-mix(in srgb, var(--colors-foreground, #ffffff) 14%, transparent);
+  --polish-file-link-border: color-mix(in srgb, var(--colors-foreground, #ffffff) 18%, transparent);
   --polish-code-block-bg: color-mix(in srgb, var(--colors-surface2, #1f1f24) 84%, var(--colors-surface0, #09090b));
   --polish-composer-border: ${composerBorderDark};
   --polish-composer-shadow: ${composerShadowDark};
@@ -173,7 +178,7 @@ html[${SCHEME_ATTR}="light"] {
   --polish-fg-bright: var(--colors-foreground, #14151a);
   --polish-code-border: rgb(0 0 0 / 7%);
   --polish-inline-code-bg: color-mix(in srgb, var(--colors-foreground, #14151a) 10%, transparent);
-  --polish-file-link-bg: color-mix(in srgb, var(--colors-foreground, #14151a) 14%, transparent);
+  --polish-file-link-border: color-mix(in srgb, var(--colors-foreground, #14151a) 18%, transparent);
   --polish-code-block-bg: color-mix(in srgb, var(--colors-surface2, #ebedf0) 80%, var(--colors-surface0, #ffffff));
   --polish-composer-border: ${composerBorderLight};
   --polish-composer-shadow: ${composerShadowLight};
@@ -220,7 +225,7 @@ ${serifRule}
 }
 
 [data-testid="assistant-message"] :is(code, [data-paseo-markdown-tag="code"]):not([data-paseo-markdown-tag="pre"] *):not(pre *) {
-  border-radius: 4px !important;
+  border-radius: ${t.inlineRadius}px !important;
   border: 1px solid transparent !important;
   background-color: var(--polish-inline-code-bg) !important;
   padding: 0.1em 0.35em !important;
@@ -228,10 +233,11 @@ ${serifRule}
   box-decoration-break: clone !important;
 }
 
-/* 4b. 文件链接小标签：file: 链接，以及 Paseo 识别出的文件路径（排除 http(s)、#、mailto 与无扩展名的 /command） */
+/* 4b. 文件链接小标签：透明底 + 细边框，不改文字色，对比度与原链接一致。
+   padding 用 em 以随字号缩放，与行内代码同理，不进 tokens。 */
 ${fileLink} {
-  border-radius: 4px !important;
-  background-color: var(--polish-file-link-bg) !important;
+  border-radius: ${t.inlineRadius}px !important;
+  border: 1px solid var(--polish-file-link-border) !important;
   padding: 0.1em 0.4em 0.1em 0.3em !important;
   -webkit-box-decoration-break: clone !important;
   box-decoration-break: clone !important;
@@ -250,10 +256,10 @@ ${fileLink}::before {
   mask: ${fileIcon} center / contain no-repeat;
 }
 
-/* 标签自带底色，内部 code 去掉自己的底色、边框与内边距，避免叠层 */
+/* 标签自带边框，内部 code 去掉自己的底色、边框与内边距，避免叠层 */
 ${fileLink} :is(code, [data-paseo-markdown-tag="code"]):not([data-paseo-markdown-tag="pre"] *):not(pre *) {
   background-color: transparent !important;
-  border-color: transparent !important;
+  border: 0 !important;
   padding: 0 !important;
 }
 

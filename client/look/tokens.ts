@@ -18,6 +18,8 @@ export interface SkeletonTokens {
   bubblePaddingVertical: number;
   /** 控件圆角（px），工具组行 hover 底色、展开详情框等使用。 */
   controlRadius: number;
+  /** 行内代码与文件链接标签的圆角（px）。 */
+  inlineRadius: number;
   /** 工作行（工具组、思考、单条工具）的行高（px）。 */
   workRowHeight: number;
   /** 展开后组内成员行（单条工具、组内思考）的行高（px）。对照 Claude app 展开列表，比组头略松。 */
@@ -43,6 +45,7 @@ export const SKELETON_TOKENS: Record<Preferences["skeleton"], SkeletonTokens> = 
     bubbleRadius: 12,
     bubblePaddingVertical: 10,
     controlRadius: 8,
+    inlineRadius: 4,
     workRowHeight: 28,
     memberRowHeight: 30,
     hairlineDividers: true,
@@ -54,6 +57,7 @@ export const SKELETON_TOKENS: Record<Preferences["skeleton"], SkeletonTokens> = 
     bubbleRadius: 18,
     bubblePaddingVertical: 12,
     controlRadius: 10,
+    inlineRadius: 4,
     workRowHeight: 32,
     memberRowHeight: 34,
     hairlineDividers: false,

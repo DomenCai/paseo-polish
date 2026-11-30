@@ -28,16 +28,19 @@
 
 **红线**（改坏了也只能是“退回原生样式”，不能白屏或错位）：
 - 只改装饰属性：`border-*`、`border-radius`、`box-shadow`、`background-color`、`backdrop-filter`、`line-height`、`letter-spacing`、`font-family`（仅 Markdown 正文：段落 `p`、列表项 `li`、引用 `blockquote`、标题 `h1`–`h6` 及其非代码后代）、`padding`（仅气泡、输入框、行内代码和文件链接标签）、`transition`、滚动条。
-- 不改 `display`、`position`、`flex`、宽高。唯一例外：为去掉左侧 22px 图标槽，允许仅在精确选择器 `:is([data-testid="tool-call-group"], [data-testid="tool-call-badge"], [data-testid="turn-summary"]) > div:first-child > [role="button"] > div:first-child:has(svg)` 上使用 `max-width: 0`、`margin-right: 0`、`opacity: 0`、`overflow: hidden`；失配时整条不生效、退回原生。
-- 选择器只用 `data-testid`、`data-*`、语义标签及稳定语义属性（`[role]`、`[aria-*]`，以及仅用于提升特异性的 `#root`）；不碰 React Native Web 生成的哈希类名，不依赖内联 `style` 属性字符串，也不扫 CSSOM。
-- 文件链接标签的例外：仅在 `[data-testid="assistant-message"]` 内，允许用 `a[href^="file:"]` 和 `a[data-paseo-markdown-recognized-link]`（排除 `href` 以 `http`、`#`、`mailto:` 开头的 URL 与 forge 引用，以及无 `.` 的 `/command`）选链接；`::before` 图标是插件自有伪元素，可设 `display`、宽高与 `mask`。不动 `pointer-events` 与定位，悬停下划线仍是宿主内联样式；选择器失配时退回原生链接。
+- 不改 `display`、`position`、`flex`、宽高、`pointer-events`。下列例外逐条限定，选择器失配时整条不生效、退回原生：
+  1. 图标槽：仅在 `:is([data-testid="tool-call-group"], [data-testid="tool-call-badge"], [data-testid="turn-summary"]) > div:first-child > [role="button"] > div:first-child:has(svg)` 上使用 `max-width: 0`、`margin-right: 0`、`opacity: 0`、`overflow: hidden`，用于去掉左侧 22px 图标槽。
+  2. 文件链接标签：选择器限定在 `[data-testid="assistant-message"] a` 内（判据见下文“文件链接小标签”）；仅设 `padding`（`0.1em 0.4em 0.1em 0.3em`，em 随字号缩放，不进 tokens）、`border`（1px、前景色 18% 的 `color-mix`，圆角取 `inlineRadius`）和 `box-decoration-break: clone`。不加实心底色，链接文字色保持宿主原样。
+  3. `::before` 文件图标：插件自有伪元素，可设 `display: inline-block`、宽高 `1em`、`margin-right: 0.3em`、`vertical-align: -0.15em` 与 `mask`（内联 SVG）；不动定位。
+  4. 行内代码的 `box-decoration-break: clone`：仅为折行时每段都带完整圆角与内边距。
+- 选择器只用 `data-testid`、`data-*`、语义标签及稳定语义属性（`[role]`、`[aria-*]`、`[href]`，以及仅用于提升特异性的 `#root`）；不碰 React Native Web 生成的哈希类名，不依赖内联 `style` 属性字符串，也不扫 CSSOM。
 
 **要改的目标**（testID 见 paseo-facts.md 的表）：
 - 输入框：圆角、细边、顶部内高光、阴影。用 `:not([data-testid="composer-fullscreen"])` 避开全屏模式。已核对 `APP/composer/dock/index.tsx`：桌面端输入框与消息区垂直并排，消息不从下方滚过，因此不加毛玻璃。
 - 用户气泡：去掉右上尖角，按骨架设置圆角和内边距。
 - 回复正文：行高；Claude 骨架仅对 Markdown 正文（`p`、`li`、`blockquote`、`h1`–`h6` 及其后代）换衬线体，不改截断提示等非正文 UI，并排除 `[data-pmono]`、`code`、`pre`、`[data-paseo-markdown-tag="code|pre"]` 及其后代。
-- 代码块：圆角、细边、轻微底色差。行内代码对齐 T3 Code：`color-mix(in srgb, 前景色 10%, transparent)` 底色、透明边框、4px 圆角、`padding: 0.1em 0.35em`、`box-decoration-break: clone`，亮暗两套取同一比例（10% 在亮色下也可读）。
-- 文件链接小标签：`file:` 链接与 Paseo 识别出的文件路径（行内代码路径、正文路径）加 14% 前景色底色、4px 圆角和左侧文件图标（`::before` + `mask` 内联 SVG）；内部 `code` 去掉自己的底色与内边距。http(s) 链接、forge 引用（href 为解析后的 https URL 或 `#N`）不加标签。无扩展名的绝对路径（如 `/tmp/dir`）与 `/command` 难以区分，不加标签，保持原生。
+- 代码块：圆角、细边、轻微底色差。行内代码对齐 T3 Code：`color-mix(in srgb, 前景色 10%, transparent)` 底色、透明边框、`inlineRadius` 圆角、`padding: 0.1em 0.35em`、`box-decoration-break: clone`，亮暗两套取同一比例（10% 在亮色下也可读）。
+- 文件链接小标签：回复正文内的 `a`，`href` 以 `file:` 开头，或不以 `http:`、`https:`、`mailto:`、`#` 开头且不含 `://`（属性值比较均不区分大小写），覆盖 `file:` 链接、显式 Markdown 相对/绝对路径和 Paseo 识别出的路径。`/` 开头的 `href` 额外要求含 `.` 或 `:`。样式为透明底 + 1px 前景色 18% 细边框 + 左侧文件图标，不动文字色（保持原链接对比度）；内部 `code` 去掉自己的底色、边框与内边距。http(s)、mailto、forge 引用（`#N` 或解析后的 https URL）不加标签。
 - 工具组行 `tool-call-group` 和单条行 `tool-call-badge`：改成 Claude 式灰字行，去掉左侧 22px 图标位，末尾补 `›`，hover 变亮，保留原生 shimmer。两者必须同时改。
 - 折叠轮次的摘要行（`turn-summary`）：和工具组行同一视觉语言。
 - 全局：半透明细边、细滚动条、侧边栏分隔线。
@@ -72,3 +75,4 @@
 ## 已知限制
 
 - 多个 daemon 同时安装并启用 Polish 时，桌面/网页端共用的 `<style id="polish-css">` 与 `<html data-polish-scheme>` 会相互覆盖。
+- 文件链接判据靠 `href` 字符串，CSS 无法区分只有一段的 `/` 开头 `href`：带点的已注册命令（如 `/review.v2`）会被误标；根目录下无扩展名且无 `:行号` 的文件（如 `/repo/Dockerfile`）会被漏标。不用枚举根目录之类的方式猜。
