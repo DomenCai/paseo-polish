@@ -164,7 +164,11 @@ export function installGrouping(client: PluginClientContext): () => void {
         transform({ item, phase }) {
           if (!item.text.trim()) return { items: [] };
           const role = currentManager.lookupReasoning(item.text, phase);
-          if (role) return roleToResult(role);
+          // 裁定：phase === "streaming" 的思考绝不返回 []，避免未建副本的新会话流式思考被跨会话前缀错藏；
+          // 命中组内隐藏成员时先走降级可见行，待 phase 变为 complete 后再按全文精确匹配收进组。
+          if (role && !(phase === "streaming" && role.kind === "hidden")) {
+            return roleToResult(role);
+          }
 
           const fallbackKey = `t-fb:${textFingerprint(item.text)}`;
           const activePrefs = getPreferences();

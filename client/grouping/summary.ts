@@ -342,10 +342,15 @@ export function formatDurationMs(durationMs: number | null): string | null {
   return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
 }
 
-/** 用于文本对齐的轻量指纹（避免长字符串直接作为 Map key 占用大量比较开销）。 */
+/** 基于规范化全文的双 32 位哈希指纹（长度 + 64 位十六进制），区分首尾相同但中间不同的文本。 */
 export function textFingerprint(text: string): string {
   const normalized = text.trim();
-  const len = normalized.length;
-  if (len <= 160) return `${len}:${normalized}`;
-  return `${len}:${normalized.slice(0, 80)}|${normalized.slice(-80)}`;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x5381;
+  for (let i = 0; i < normalized.length; i += 1) {
+    const code = normalized.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 0x01000193) >>> 0;
+    h2 = (Math.imul(h2, 33) ^ code) >>> 0;
+  }
+  return `${normalized.length}:${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
 }

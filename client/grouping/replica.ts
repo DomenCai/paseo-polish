@@ -35,6 +35,8 @@ const RELEASE_GRACE_MS = 5000;
 const MAX_TAIL_RETRIES = 3;
 const BASE_RETRY_DELAY_MS = 1500;
 const MAX_OLDER_PAGES_PER_SESSION = 25;
+const MAX_CATCH_UP_FETCHES = 5;
+const VIRTUAL_SEQ_BASE = 1_000_000_000;
 
 function readGroupingPrefs(): GroupingPreferences {
   const prefs = getPreferences();
@@ -102,8 +104,9 @@ function allSameRole(roles: readonly ItemRole[]): boolean {
 
 /**
  * 降级行收敛为正式行时，将用户在降级键上点过的展开状态迁移到正式键：
- * - 思考降级键 `t-fb:<fp>` -> 正式思考行 `t:<seq>` 或纯思考工作组 `gt:<seq>`（或包含该思考的工作组）
- * - 工作组降级键 `g:<callId>` -> 当该 callId 并入另一个正式组键（如 `gt:<seq>` 或 `g:<firstCallId>`）时迁移过去
+ * - 思考降级键 `t-fb:<全文哈希指纹>`：只有副本中唯一对应 1 条正式思考条目时才迁移，对应多条或对应不上不迁移；
+ * - 工作组降级键 `g:<callId>`：按全局唯一 callId 定位对应正式组键迁移。
+ * 迁移内部通过单调点击序号比较，始终以用户最近一次点击为准。
  */
 function migrateFallbackExpansions(agentId: string, model: CompiledGroupingModel): void {
   const keys = listExplicitExpandedKeys(agentId);
@@ -113,28 +116,26 @@ function migrateFallbackExpansions(agentId: string, model: CompiledGroupingModel
     if (key.startsWith("t-fb:")) {
       const fp = key.slice("t-fb:".length);
       const matches = model.reasoningByFingerprint.get(fp);
-      if (!matches || matches.length === 0) continue;
-      // 找到该思考归属的唯一正式行键（独立思考头 / 工作组头 / 轮次头）。
-      const targetKeys = new Set<string>();
-      for (const candidate of matches) {
-        if ("key" in candidate.role) {
-          targetKeys.add(candidate.role.key);
-        }
-      }
-      if (targetKeys.size === 0) {
-        // 若被并入工作组或相邻思考段中成为成员，回查对应的组键。
-        for (const group of model.thinkingByKey.values()) {
-          if (textFingerprint(group.combinedText) === fp) targetKeys.add(group.key);
-        }
+      // 只有副本里明确唯一对应 1 条思考条目时才迁移；多条同文或找不到不迁。
+      if (!matches || matches.length !== 1) continue;
+      const single = matches[0]!;
+      let targetKey: string | null = null;
+      if ("key" in single.role) {
+        targetKey = single.role.key;
+      } else {
+        // 作为隐藏成员并入某工作组或合并思考段时，找唯一包含该指纹的正式行键。
+        const containerKeys = new Set<string>();
         for (const group of model.groupsByKey.values()) {
           if (group.members.some((m) => m.kind === "reasoning" && textFingerprint(m.text) === fp)) {
-            targetKeys.add(group.key);
+            containerKeys.add(group.key);
           }
         }
+        if (containerKeys.size === 1) {
+          targetKey = [...containerKeys][0] ?? null;
+        }
       }
-      if (targetKeys.size === 1) {
-        const [targetKey] = targetKeys;
-        if (targetKey) migrateExpanded(agentId, key, targetKey);
+      if (targetKey) {
+        migrateExpanded(agentId, key, targetKey);
       }
       continue;
     }
@@ -147,7 +148,6 @@ function migrateFallbackExpansions(agentId: string, model: CompiledGroupingModel
         migrateExpanded(agentId, key, role.key);
         continue;
       }
-      // 若该 callId 已作为后续成员并入某个正式工作组，把降级键状态迁移到该工作组的正式键。
       for (const group of model.groupsByKey.values()) {
         if (group.members.some((m) => m.kind === "tool_call" && m.call.callId === callId)) {
           migrateExpanded(agentId, key, group.key);
@@ -156,6 +156,58 @@ function migrateFallbackExpansions(agentId: string, model: CompiledGroupingModel
       }
     }
   }
+}
+
+/**
+ * 尝试把本地实时文本条目与尾页重叠条目无损合并：
+ * - 若 local.liveChunks 严格连续覆盖 (entry.seqEnd + 1 .. local.seqEnd)，直接把后续增量拼到尾页文本后；
+ * - 否则无法精确合并，返回 null，由调用方保留尾页并触发一次追赶尾拉直到覆盖 local.seqEnd。
+ */
+function tryMergeOverlappingTextEntry(
+  pageEntry: TimelineEntry,
+  local: TimelineEntry,
+  epoch: string,
+): TimelineEntry | null {
+  const chunks = local.liveChunks;
+  if (!chunks || chunks.length === 0) return null;
+
+  const after = chunks.filter((chunk) => chunk.seq > pageEntry.seqEnd);
+  if (after.length === 0) return null;
+
+  // 严格校验 after 覆盖从 pageEntry.seqEnd + 1 到 local.seqEnd 的每一个连续 seq，无缺口无重复。
+  let expectedSeq = pageEntry.seqEnd + 1;
+  let suffix = "";
+  for (const chunk of after) {
+    if (chunk.seq !== expectedSeq) return null;
+    suffix += chunk.text;
+    expectedSeq += 1;
+  }
+  if (expectedSeq - 1 !== local.seqEnd) return null;
+
+  const pageItem = pageEntry.item;
+  if (pageItem.type === "reasoning") {
+    return {
+      ...pageEntry,
+      seqEnd: local.seqEnd,
+      timestampMs: Math.max(pageEntry.timestampMs, local.timestampMs),
+      epoch,
+      streaming: local.streaming,
+      item: { type: "reasoning", text: `${pageItem.text}${suffix}` },
+      liveChunks: after,
+    };
+  }
+  if (pageItem.type === "assistant_message") {
+    return {
+      ...pageEntry,
+      seqEnd: local.seqEnd,
+      timestampMs: Math.max(pageEntry.timestampMs, local.timestampMs),
+      epoch,
+      streaming: local.streaming,
+      item: { ...pageItem, text: `${pageItem.text}${suffix}` },
+      liveChunks: after,
+    };
+  }
+  return null;
 }
 
 export class AgentReplica {
@@ -183,6 +235,7 @@ export class AgentReplica {
   private tailInFlight = false;
   private inFlightTailEpoch: string | null = null;
   private tailRetryCount = 0;
+  private catchUpCount = 0;
   private tailRetryTimer: ReturnType<typeof setTimeout> | null = null;
 
   private refCount = 0;
@@ -435,6 +488,7 @@ export class AgentReplica {
     this.maxSeq = -1;
     this.hasOlder = false;
     this.olderPagesFetched = 0;
+    this.catchUpCount = 0;
     this.loadingOlder = false;
     this.ready = false;
     if (this.tailRetryTimer !== null) {
@@ -536,6 +590,7 @@ export class AgentReplica {
     }
 
     const consumedLocal = new Set<TimelineEntry>();
+    let needsCatchUpTail = false;
     const mergedIncoming = incoming.map((entry) => {
       const entryItem = entry.item;
       if (entryItem.type === "tool_call" && !isAgentMessagePrompt(entryItem)) {
@@ -555,7 +610,9 @@ export class AgentReplica {
       }
 
       if (entryItem.type === "reasoning" || entryItem.type === "assistant_message") {
-        // 序号区间与尾页条目重叠且本地 seqEnd 更大（例如 seq=2 的 pre 已和 seq=3 的 fix 合并），保留更新的本地版本。
+        // 序号区间与尾页条目重叠且本地 seqEnd 更大：
+        // 优先用连续 liveChunks 精确无损拼接后续片段；若存在缺口无法精确合并，
+        // 则保留尾页文本（绝不丢前缀）并触发追赶尾拉直到页尾覆盖本地 seqEnd。
         const match = newerLocalEntries.find((local) => {
           if (consumedLocal.has(local)) return false;
           if (local.item.type !== entryItem.type) return false;
@@ -570,7 +627,11 @@ export class AgentReplica {
         });
         if (match) {
           consumedLocal.add(match);
-          return { ...match, seqStart: Math.min(entry.seqStart, match.seqStart), epoch: page.epoch };
+          const merged = tryMergeOverlappingTextEntry(entry, match, page.epoch);
+          if (merged) return merged;
+          // 无法精确合并：保留尾页完整前缀，标记追赶尾拉。
+          needsCatchUpTail = true;
+          return entry;
         }
       }
       return entry;
@@ -597,6 +658,13 @@ export class AgentReplica {
     this.rebuildIndexes();
     this.ready = true;
     this.recompile();
+
+    if (needsCatchUpTail && this.catchUpCount < MAX_CATCH_UP_FETCHES && !this.disposed) {
+      this.catchUpCount += 1;
+      void this.fetchTail(false, true);
+    } else if (!needsCatchUpTail) {
+      this.catchUpCount = 0;
+    }
   }
 
   private mergeOlderPage(page: TimelinePage): void {
@@ -724,6 +792,7 @@ export class AgentReplica {
     }
 
     if (item.type === "reasoning") {
+      const isRealSeq = seq < VIRTUAL_SEQ_BASE;
       const last = this.entries[this.entries.length - 1];
       if (
         last &&
@@ -735,6 +804,11 @@ export class AgentReplica {
         last.item = { type: "reasoning", text: mergedText };
         last.seqEnd = Math.max(last.seqEnd, seq);
         last.timestampMs = timestampMs;
+        if (isRealSeq && last.liveChunks) {
+          last.liveChunks.push({ seq, text: item.text });
+        } else {
+          last.liveChunks = undefined;
+        }
         this.recordReasoningObservation(last, true, timestampMs);
         return;
       }
@@ -746,6 +820,7 @@ export class AgentReplica {
         epoch,
         item,
         streaming: true,
+        ...(isRealSeq ? { liveChunks: [{ seq, text: item.text }] } : {}),
       };
       this.entries.push(nextEntry);
       this.recordReasoningObservation(nextEntry, true, timestampMs);
@@ -754,6 +829,7 @@ export class AgentReplica {
 
     if (item.type === "assistant_message") {
       this.closeTrailingStreamingReasoning(timestampMs);
+      const isRealSeq = seq < VIRTUAL_SEQ_BASE;
       const last = this.entries[this.entries.length - 1];
       if (
         last &&
@@ -764,6 +840,11 @@ export class AgentReplica {
         last.item = { ...last.item, text: `${last.item.text}${item.text}` };
         last.seqEnd = Math.max(last.seqEnd, seq);
         last.timestampMs = timestampMs;
+        if (isRealSeq && last.liveChunks) {
+          last.liveChunks.push({ seq, text: item.text });
+        } else {
+          last.liveChunks = undefined;
+        }
         return;
       }
       this.entries.push({
@@ -774,6 +855,7 @@ export class AgentReplica {
         epoch,
         item,
         streaming: false,
+        ...(isRealSeq ? { liveChunks: [{ seq, text: item.text }] } : {}),
       });
       return;
     }
@@ -955,9 +1037,11 @@ export class ReplicaManager {
     if (matchesByAgent.length === 1) {
       const { agentId, candidates } = matchesByAgent[0]!;
       if (phase === "streaming") {
-        // 流式态只允许命中当前正在流式的末尾思考；绝不用历史已完成思考的角色把新会话流式思考隐藏。
+        // 流式态只允许命中当前正在流式的末尾思考，且绝不返回 hidden（由上层降级展示可见行）。
         const trailingLive = candidates.filter((c) => c.isTrailingStreaming);
-        if (trailingLive.length === 1) return trailingLive[0]!.role;
+        if (trailingLive.length === 1 && trailingLive[0]!.role.kind !== "hidden") {
+          return trailingLive[0]!.role;
+        }
         return null;
       }
       if (candidates.length === 1) {
@@ -978,7 +1062,7 @@ export class ReplicaManager {
       return null;
     }
 
-    // 流式前缀互相包含匹配：严格限定只匹配各副本最末尾且仍在流式的思考，且须归属唯一。
+    // 流式前缀互相包含匹配：严格限定只匹配各副本最末尾且仍在流式的思考，且绝不返回 hidden。
     if (phase === "streaming") {
       let matchedRole: ItemRole | null = null;
       for (const replica of this.replicas.values()) {
@@ -992,7 +1076,7 @@ export class ReplicaManager {
           matchedRole = last.role;
         }
       }
-      return matchedRole;
+      return matchedRole && matchedRole.kind !== "hidden" ? matchedRole : null;
     }
 
     return null;

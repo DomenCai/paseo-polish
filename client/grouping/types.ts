@@ -3,6 +3,12 @@ import type { Preferences } from "../../shared/preferences";
 
 export type GroupingPreferences = Pick<Preferences, "thinking" | "turnFold" | "surfaceFailures">;
 
+/** 实时流式收到的单条文本增量片段（带服务端真实 seq），用于与尾页精确无损合并。 */
+export interface LiveTextChunk {
+  seq: number;
+  text: string;
+}
+
 /** 副本内保存的一条时间线记录。 */
 export interface TimelineEntry {
   /** 服务端单调序号起点；无服务端序号的实时事件使用递增虚拟序号。 */
@@ -14,6 +20,8 @@ export interface TimelineEntry {
   item: AgentTimelineItem;
   /** 当前是否仍在流式输出（尾部 reasoning 或 running tool_call）。 */
   streaming?: boolean;
+  /** 实时流式 reasoning / assistant_message 的按 seq 增量片段记录。 */
+  liveChunks?: LiveTextChunk[];
 }
 
 export type WorkMember =

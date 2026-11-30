@@ -26,8 +26,8 @@
    - **硬性不变量**：只有明确确认归属时才允许返回 `{ items: [] }`；归属不明一律降级显示或保留原生行。
      - `tool_call`：仅在 `callId` 精确命中唯一副本时介入。
      - `assistant_message`：仅在 `turnFold=codex` 且具备 `messageId` 并精确命中唯一副本时介入；无 `messageId` 一律返回 `undefined` 保留原生。
-     - `reasoning`：完成态必须全文精确一致，跨多副本或非全量重算且同文本多角色时返回 `null`；流式态前缀匹配只允许命中该副本时间线最末尾正在流式的思考条目，绝不命中历史已完成思考。
-   - **引导机制**：未建副本的会话通过首条降级插件行挂载拿到 `agentId` 建立副本；降级行收敛为正式行时，自动把用户在降级键（如 `t-fb:<指纹>`、`g:<callId>`）上主动点过的展开状态迁移到正式键。向上翻深历史时，降级行随 `oldestSeq` 推进按游标持续向前补齐直到命中或达到 25 页上限。
+     - `reasoning`：流式态（`phase==="streaming"`）**永远不返回 `{ items: [] }`**，命中组内成员或归属不明时均先展示降级可见行，完成后再按全文精确匹配收进组；完成态要求全文精确一致，跨多副本或非全量重算且同文本多角色时返回 `null`。
+   - **引导机制**：未建副本的会话通过首条降级插件行挂载拿到 `agentId` 建立副本；降级行收敛为正式行时，仅在副本中由全文哈希或 `callId` 唯一确定同一正式条目时，才把用户点过的展开状态按点击先后序号迁移到正式键（始终以最近一次点击为准）。向上翻深历史时，降级行随 `oldestSeq` 推进按游标持续向前补齐直到命中或达到 25 页上限。
 4. **实时跳动**：
    - 宿主订阅与插件 `timeline.subscribe` 并行到达，新调用可能早几毫秒进入 transformer。
    - 为避免在切会话或多 agent 并发时把 B 会话的首条调用误吸收到 A，不做跨 agent 乐观吸收；新调用先于副本到达时会短暂单独成行，待 `timeline.subscribe` 落位并经 80ms 节流重算后并入工作组（已在设置页提示该已知代价）。
@@ -42,16 +42,16 @@
 - `types.ts`：时间线副本条目、工作组、独立思考段、独立失败行、折叠轮次及行级订阅状态类型。
 - `replica.ts`：按 `agentId` 单例的时间线副本（`AgentReplica`）与严格归属查询管理器（`ReplicaManager`）。
   - 引用计数与去重：该 agent 有任意插件行挂载时持有，全部卸载后延迟 5s 释放；同一 agent、同一 epoch 只保留一个在途尾拉请求（首屏 20 行同时挂载只发 1 次尾拉）；`disposeAll()` 之后丢弃所有晚到响应、不再发任何请求或新建订阅。
-  - 并发与一致性：`tailRequestId` + `epochGeneration` 单调计数器确保 `replacement` 不会被旧尾拉覆盖；`applyTailPage` 合并时对同 epoch 下 `seqEnd` 大于页尾的本地条目（无论工具调用、流式思考还是回复）均保留本地更新版本；请求失败记录 `console.warn` 并按指数退避（最多 3 次）重试，重连或再次挂载可恢复。
+  - 并发与一致性：`tailRequestId` + `epochGeneration` 单调计数器确保 `replacement` 不会被旧尾拉覆盖；`applyTailPage` 合并同 epoch 重叠文本条目时，按连续 `liveChunks` 精确无损拼接后续增量，遇缺口无法精确合并则保留尾页并触发追赶尾拉（最多 5 次）直到覆盖本地 `seqEnd`，绝不丢前缀；请求失败记录 `console.warn` 并按指数退避（最多 3 次）重试，重连或再次挂载可恢复。
   - 深历史连续补齐：`oldestSeq` 变化驱动未命中降级行按游标持续 `direction: "before"` 补齐（上限 25 页）。
   - 按行订阅（`useReplicaRow`）：按 `(kind, key)` 独立注册监听，配合 `model.ts` 结构共享，仅通知实际发生变化的行。
 - `model.ts`：纯函数分段引擎（`compileGroupingModel`）。
   - 轮次切分严格对齐宿主 `continuesTimelineTurn` 与 `isTimelineTurnTrigger`：同一 `turnId` 内插入 steer `user_message` 留在同一轮，不拆分也不复用 `turn:<id>`。
   - `thinking=separate` 时思考单独成段、相邻多段合并；`thinking=grouped` 时思考并入工作组。
-  - `turnFold=codex` 时跳过空白思考与无 `messageId` 的回复再选 `turn_head`，保证已完成轮次必有唯一可展开摘要，最后一条回复与进行中轮次永不接管。
+  - `turnFold=codex` 时跳过空白思考与无 `messageId` 的回复再选 `turn_head`，有可折叠条目的已完成轮次生成一个摘要，最后一条回复与进行中轮次永不接管。
   - 稳定键：工作组键永远取首个成员标识（首成员是 `tool_call` 取 `g:<callId>`，首成员是 `reasoning` 取 `gt:<firstSeq>`），后续追加不同类型成员不改变组键；支持传入 `previous` 复用未变更行对象引用。
-- `summary.ts`：工具分类计数、单省略号运行中当前步骤文案（`Running npm test…`）、完成汇总文案、Codex 轮次摘要及轻量文本指纹。
-- `expansion.ts`：模块内存里的 `Map<agentId, Map<rowKey, boolean>>`（桌面就地展开与手机端 `Modal` 共用，支持 `migrateExpanded` 在降级行收敛为正式行时保留用户点过的状态）及本机实时流式思考时长观察表。
+- `summary.ts`：工具分类计数、单省略号运行中当前步骤文案（`Running npm test…`）、完成汇总文案、Codex 轮次摘要及基于全文的双 32 位哈希指纹。
+- `expansion.ts`：模块内存里的 `Map<agentId, Map<rowKey, { expanded, seq }>>`（桌面就地展开与手机端 `Modal` 共用，支持按单调点击序号比较的 `migrateExpanded`，始终以最近一次点击为准）及本机实时流式思考时长观察表。
 - `components/`：
   - `shimmer-text.tsx`：跨平台 `Animated.Text` 运行中微光动画。
   - `tool-detail.tsx`：第三层详情视图（shell、read、edit diff、write 明确标注“写入内容”、search、fetch、sub_agent、worktree_setup、plan、unknown JSON、错误横幅）。
@@ -70,7 +70,7 @@
 ## 已知代价
 
 - 每个打开的会话会额外拉取一次时间线（首屏 150 条）并保持实时订阅；不会扫描未打开的其他会话。
-- 新工具调用先于插件订阅到达时，可能短暂单独成行再收进工作组。
+- 新工具调用先于插件订阅到达时，可能短暂单独成行再收进工作组；流式思考在完成前若属于工作组成员，也会先以单独一行可见，完成后再收进工作组。
 - 完全没有工具调用和非空思考的纯回复会话没有插件行可获取 `agentId`，因此不会建立副本，Codex 折叠在该会话里不生效、回复原样显示。
 - 剩余极小概率风险：当两个会话出现完全相同的完成态思考文本且其中一个尚未建立副本时，该条完成态思考可能按已建副本会话的角色处理。
 - 深历史分页单次打开最多连续向前补拉 25 页（约 5000 条），更早的历史行保持单条降级显示，不影响继续浏览。

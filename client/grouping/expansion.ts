@@ -1,18 +1,32 @@
 import { useCallback, useSyncExternalStore } from "react";
 
 // --- 展开状态记忆 ----------------------------------------------------------
-// 模块内存中的 Map<agentId, Map<rowKey, boolean>>，跨虚拟列表卸载/重挂载保持。
-// 严格遵守：只记录用户主动点过的状态，未点过一律默认收起；运行→完成切换绝不改写。
+// 模块内存中的 Map<agentId, Map<rowKey, { expanded, seq }>>，跨虚拟列表卸载/重挂载保持。
+// 严格遵守：只记录用户主动点过的状态，未点过一律默认收起；运行→完成切换绝不改写；
+// 降级键迁移到正式键时，比较单调点击序号，始终以用户最近一次点击为准。
 
-const expansionByAgent = new Map<string, Map<string, boolean>>();
+interface ExpansionRecord {
+  expanded: boolean;
+  seq: number;
+}
+
+let clickSeq = 0;
+const expansionByAgent = new Map<string, Map<string, ExpansionRecord>>();
 const listenersByKey = new Map<string, Set<() => void>>();
 
 function compositeKey(agentId: string, rowKey: string): string {
   return `${agentId}\0${rowKey}`;
 }
 
+function notifyKey(agentId: string, rowKey: string): void {
+  const listeners = listenersByKey.get(compositeKey(agentId, rowKey));
+  if (listeners) {
+    for (const listener of listeners) listener();
+  }
+}
+
 export function getExpanded(agentId: string, rowKey: string): boolean {
-  return expansionByAgent.get(agentId)?.get(rowKey) ?? false;
+  return expansionByAgent.get(agentId)?.get(rowKey)?.expanded ?? false;
 }
 
 export function setExpanded(agentId: string, rowKey: string, expanded: boolean): void {
@@ -21,11 +35,11 @@ export function setExpanded(agentId: string, rowKey: string, expanded: boolean):
     agentMap = new Map();
     expansionByAgent.set(agentId, agentMap);
   }
-  if (agentMap.get(rowKey) === expanded) return;
-  agentMap.set(rowKey, expanded);
-  const listeners = listenersByKey.get(compositeKey(agentId, rowKey));
-  if (listeners) {
-    for (const listener of listeners) listener();
+  const previous = agentMap.get(rowKey);
+  clickSeq += 1;
+  agentMap.set(rowKey, { expanded, seq: clickSeq });
+  if (!previous || previous.expanded !== expanded) {
+    notifyKey(agentId, rowKey);
   }
 }
 
@@ -42,24 +56,27 @@ export function listExplicitExpandedKeys(agentId: string): string[] {
 
 /**
  * 降级行收敛为正式行时，将用户在降级键上点过的状态迁移到正式键。
- * 仅当 fromKey 确实被用户点过、且 toKey 尚未被用户单独操作过时迁移。
+ * 比较降级键与正式键的点击先后序号，始终以用户最近一次点击为准。
  */
 export function migrateExpanded(agentId: string, fromKey: string, toKey: string): boolean {
   if (fromKey === toKey) return false;
   const agentMap = expansionByAgent.get(agentId);
-  if (!agentMap || !agentMap.has(fromKey)) return false;
-  if (agentMap.has(toKey)) {
-    agentMap.delete(fromKey);
-    return false;
-  }
-  const value = agentMap.get(fromKey)!;
+  if (!agentMap) return false;
+  const fromRecord = agentMap.get(fromKey);
+  if (!fromRecord) return false;
+
+  const toRecord = agentMap.get(toKey);
   agentMap.delete(fromKey);
-  agentMap.set(toKey, value);
-  const listeners = listenersByKey.get(compositeKey(agentId, toKey));
-  if (listeners) {
-    for (const listener of listeners) listener();
+
+  if (!toRecord || fromRecord.seq > toRecord.seq) {
+    const prevValue = toRecord?.expanded ?? false;
+    agentMap.set(toKey, fromRecord);
+    if (prevValue !== fromRecord.expanded) {
+      notifyKey(agentId, toKey);
+    }
+    return true;
   }
-  return true;
+  return false;
 }
 
 export function useExpanded(agentId: string, rowKey: string): [boolean, () => void] {
@@ -127,6 +144,7 @@ export function getObservedReasoningDurationMs(agentId: string, rowKey: string):
 }
 
 export function clearGroupingMemory(): void {
+  clickSeq = 0;
   expansionByAgent.clear();
   reasoningObservations.clear();
   for (const listeners of listenersByKey.values()) {
