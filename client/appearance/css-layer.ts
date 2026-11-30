@@ -144,15 +144,17 @@ function buildCss(skeleton: Preferences["skeleton"]): string {
   // 1) file: 协议；
   // 2) 其余 href 非空，不以空白、# 开头，不含 ?，不是常见的非文件协议（http/https/mailto/tel/sms/geo/data/javascript），
   //    且不含 ://，覆盖显式相对路径、绝对路径与被识别的路径；排除名单不是完整分类，罕见协议可能误标（见文档已知限制）；
-  //    以 / 开头时只有一段的命令（/review）与根目录文件在 CSS 里无法区分，退而要求含 . 或 :。
+  //    以 / 开头时只有一段的命令（/review）与根目录文件在 CSS 里无法区分，退而要求含 . 或“:数字”行号。
   // 空白前缀含空格、Tab、换行与不换行空格（宿主解析时会 trim 掉，CSS 不会）。
   const nonFileHref = ["http:", "https:", "mailto:", "tel:", "sms:", "geo:", "data:", "javascript:", " ", "\\9 ", "\\a ", "\\a0 ", "#"]
     .map((prefix) => `[href^="${prefix}" i]`)
     .join(", ");
   // 含 ? 的目标多为查询链接，文件路径基本不含 ?（代价：/tmp/a.ts?raw=1 这类写法不加标签）；
   // /prompts:<名称> 是 Codex 自定义提示词命令的命名空间，含冒号但不是文件。
+  // / 开头且不含点时，只认“冒号后紧跟数字”的行号写法（/repo/Dockerfile:5），排除 /caveman:caveman 这类命名空间命令。
+  const lineSuffix = Array.from({ length: 10 }, (_, digit) => `[href*=":${digit}"]`).join(", ");
   const notWebLink = `[href]:not([href=""], ${nonFileHref}, [href*="://"], [href*="?"], [href^="/prompts:" i])`;
-  const fileLink = `[data-testid="assistant-message"] a:is([href^="file:" i], ${notWebLink}:is(:not([href^="/"]), [href*="."], [href*=":"]))`;
+  const fileLink = `[data-testid="assistant-message"] a:is([href^="file:" i], ${notWebLink}:is(:not([href^="/"]), [href*="."], ${lineSuffix}))`;
   const fileIcon = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z'/%3E%3Cpath d='M14 2v6h6'/%3E%3C/svg%3E")`;
 
   const workRows = `:is([data-testid="tool-call-group"], [data-testid="tool-call-badge"], [data-testid="turn-summary"])`;
