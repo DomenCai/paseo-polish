@@ -25,8 +25,9 @@
    - 关键约束：`transform({ item, phase })` **不传 `agentId`**，只有 renderer 的 props 带 `agentId`。
    - **硬性不变量**：只有明确确认归属、内容一致、且所属容器头已在本代 transformer 中成功显示时才允许返回 `{ items: [] }`；否则保留原生行。
      - `tool_call`：仅在 `callId` 精确命中唯一副本时介入（未建副本时输出降级插件行用于拿 `agentId` 初始化副本）；命中 `hidden` 时仅当其容器头已在本代显示才返回 `[]`，否则返回 `undefined` 保留原生。
-     - `assistant_message`：仅在 `turnFold=codex`、具备 `messageId` 并精确命中对应段且副本文本 `=== item.text` 时介入（被其他条目隔开的同 ID 回复段各自独立）；校验失败返回 `undefined` 保留原生，若其为容器头则撤回登记并安排节流重算。
-     - `reasoning`：`phase==="streaming"`（含空白文本）一律返回 `undefined` 交给 Paseo 原生处理；`phase==="complete"` 仅在副本文本 `=== item.text` 且唯一确定时介入，未命中直接返回 `undefined` 交给原生。
+     - `assistant_message`：仅在 `turnFold=codex`、具备 `messageId` 并精确命中对应段且副本文本 `=== item.text` 时介入（被其他条目隔开的同 ID 回复段各自独立）；未命中或失配返回 `undefined` 保留原生。
+     - `reasoning`：`phase==="streaming"` 及空白思考一律返回 `undefined` 交给 Paseo 原生处理；`phase==="complete"` 非空思考仅在副本文本 `=== item.text` 且唯一确定时介入，未命中直接返回 `undefined` 交给原生。
+     - **统一容器头撤回**：`tool_call`、`reasoning`、`assistant_message` 任意一种容器头在本代已成功登记后，若同代再次转换时校验失败，均统一撤回登记并安排一次节流重算（让宿主清掉已缓存的隐藏成员）；本代从未登记过的失配不触发重算。
    - **引导机制**：未建副本的会话通过首条未命中 `tool_call` 降级插件行挂载拿到 `agentId` 建立副本；工作组降级行（`g:<callId>`）收敛为正式行时，将用户点过的展开状态按点击先后序号迁移到正式键（始终以最近一次点击为准）。向上翻深历史时，降级行随 `oldestSeq` 推进按游标持续向前补齐直到命中或达到 25 页上限。
 4. **实时跳动**：
    - 宿主订阅与插件 `timeline.subscribe` 并行到达，新调用可能早几毫秒进入 transformer。

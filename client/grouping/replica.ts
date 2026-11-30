@@ -556,6 +556,7 @@ export class AgentReplica {
     const expectedGen = this.epochGeneration;
     this.tailInFlight = true;
     this.inFlightTailEpoch = this.epoch;
+    let shouldCatchUpAfterRelease = false;
     try {
       const page = await this.timeline.refetch({
         direction: "tail",
@@ -575,7 +576,7 @@ export class AgentReplica {
         return;
       }
       this.tailRetryCount = 0;
-      this.applyTailPage(page, replace);
+      shouldCatchUpAfterRelease = this.applyTailPage(page, replace);
     } catch (error) {
       if (this.disposed || reqId !== this.tailRequestId || expectedGen !== this.epochGeneration) {
         return;
@@ -591,10 +592,15 @@ export class AgentReplica {
         this.inFlightTailEpoch = null;
       }
     }
+    // 清理本次在途标记后再发起追赶尾拉，避免被自身的 tailInFlight 拦住。
+    if (shouldCatchUpAfterRelease && !this.disposed && reqId === this.tailRequestId) {
+      this.triggerCatchUpTail();
+    }
   }
 
-  private applyTailPage(page: TimelinePage, replace: boolean): void {
-    if (this.disposed) return;
+  /** 返回 true 表示本次合并后仍存在未覆盖的 seq 缺口，待清掉在途标记后需继续追赶尾拉。 */
+  private applyTailPage(page: TimelinePage, replace: boolean): boolean {
+    if (this.disposed) return false;
     const epochChanged = this.epoch !== null && this.epoch !== page.epoch;
     if (epochChanged) {
       this.epochGeneration += 1;
@@ -701,11 +707,10 @@ export class AgentReplica {
     this.ready = true;
     this.recompile();
 
-    if (needsCatchUpTail) {
-      this.triggerCatchUpTail();
-    } else {
+    if (!needsCatchUpTail) {
       this.catchUpCount = 0;
     }
+    return needsCatchUpTail;
   }
 
   private mergeOlderPage(page: TimelinePage): void {
