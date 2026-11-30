@@ -1,0 +1,18 @@
+import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { preferences, preferencesWatch, type Preferences } from "./shared/preferences";
+
+export default function contribute(server: PluginServerContext) {
+  const settings = server.registerSettings(preferences);
+
+  // 处理器必须同步返回：返回 promise 会在它结束时关闭订阅。
+  server.handle(preferencesWatch, (_input, { push, signal }) => {
+    const send = (state: Awaited<ReturnType<typeof settings.read>>) => {
+      if (state.status === "ready") void push(state.values as Preferences);
+    };
+    const stop = settings.subscribe(send);
+    signal.addEventListener("abort", stop, { once: true });
+    void settings.read().then(send);
+  });
+
+  return () => {};
+}

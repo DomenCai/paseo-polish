@@ -1,0 +1,14 @@
+{
+  "id": "polish",
+  "name": "Polish",
+  "description": "Restyles Paseo after T3 Code or the Claude app, with quieter agent work in the chat.",
+  "translations": {
+    "zh-CN": {
+      "description": "按 T3 Code 或 Claude app 的风格重做 Paseo 的界面，并把聊天里的工作过程收得更安静。"
+    }
+  },
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.18.1"
+  }
+}

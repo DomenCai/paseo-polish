@@ -1,0 +1,50 @@
+import type { Preferences } from "../../shared/preferences";
+
+/**
+ * 骨架的形态 token：V1 的 CSS 层和 V2 的自绘行共用同一份，保证两条路径长得一样。
+ * 颜色不在这里——一律取 PluginTheme（插件行）或宿主 CSS 变量（CSS 层），以跟随亮/暗主题。
+ * 数值归 V1 调校；V2 只读不改。初始值来自 docs/design.md「骨架」一节。
+ */
+export interface SkeletonTokens {
+  /** 回复正文行高倍数。 */
+  bodyLineHeight: number;
+  /** 回复正文字体；null = 跟随 Paseo 的界面字体。 */
+  bodyFontFamily: string | null;
+  /** 输入框圆角（px）。 */
+  composerRadius: number;
+  /** 用户消息气泡圆角（px）。 */
+  bubbleRadius: number;
+  /** 用户消息气泡上下内边距（px）。 */
+  bubblePaddingVertical: number;
+  /** 控件圆角（px），工具组行 hover 底色、展开详情框等使用。 */
+  controlRadius: number;
+  /** 工作行（工具组、思考、单条工具）的行高（px）。 */
+  workRowHeight: number;
+  /** 区域是否用细线分隔（T3）还是靠明暗与留白（Claude）。 */
+  hairlineDividers: boolean;
+}
+
+const SERIF_STACK = '"Iowan Old Style", "Charter", "Georgia", "Songti SC", serif';
+
+export const SKELETON_TOKENS: Record<Preferences["skeleton"], SkeletonTokens> = {
+  t3: {
+    bodyLineHeight: 1.55,
+    bodyFontFamily: null,
+    composerRadius: 16,
+    bubbleRadius: 12,
+    bubblePaddingVertical: 10,
+    controlRadius: 8,
+    workRowHeight: 26,
+    hairlineDividers: true,
+  },
+  claude: {
+    bodyLineHeight: 1.68,
+    bodyFontFamily: SERIF_STACK,
+    composerRadius: 22,
+    bubbleRadius: 18,
+    bubblePaddingVertical: 12,
+    controlRadius: 10,
+    workRowHeight: 28,
+    hairlineDividers: false,
+  },
+};
