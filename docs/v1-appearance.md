@@ -27,14 +27,14 @@
 - 形态数值一律来自 `client/look/tokens.ts`；颜色用 Paseo 的 CSS 变量或 `color-mix`，以便跟随主题。
 
 **红线**（改坏了也只能是“退回原生样式”，不能白屏或错位）：
-- 只改装饰属性：`border-*`、`border-radius`、`box-shadow`、`background-color`、`backdrop-filter`、`line-height`、`letter-spacing`、`font-family`（仅正文）、`padding`（仅气泡、输入框和行内代码）、`transition`、滚动条。
+- 只改装饰属性：`border-*`、`border-radius`、`box-shadow`、`background-color`、`backdrop-filter`、`line-height`、`letter-spacing`、`font-family`（仅 Markdown 正文：段落 `p`、列表项 `li`、引用 `blockquote`、标题 `h1`–`h6` 及其非代码后代）、`padding`（仅气泡、输入框和行内代码）、`transition`、滚动条。
 - 不改 `display`、`position`、`flex`、宽高。唯一例外：为去掉左侧 22px 图标槽，允许仅在精确选择器 `:is([data-testid="tool-call-group"], [data-testid="tool-call-badge"], [data-testid="turn-summary"]) > div:first-child > [role="button"] > div:first-child:has(svg)` 上使用 `max-width: 0`、`margin-right: 0`、`opacity: 0`、`overflow: hidden`；失配时整条不生效、退回原生。
 - 选择器只用 `data-testid`、`data-*`、语义标签及稳定语义属性（`[role]`、`[aria-*]`，以及仅用于提升特异性的 `#root`）；不碰 React Native Web 生成的哈希类名，不依赖内联 `style` 属性字符串，也不扫 CSSOM。
 
 **要改的目标**（testID 见 paseo-facts.md 的表）：
 - 输入框：圆角、细边、顶部内高光、阴影。用 `:not([data-testid="composer-fullscreen"])` 避开全屏模式。已核对 `APP/composer/dock/index.tsx`：桌面端输入框与消息区垂直并排，消息不从下方滚过，因此不加毛玻璃。
 - 用户气泡：去掉右上尖角，按骨架设置圆角和内边距。
-- 回复正文：行高；Claude 骨架换衬线体，要压过全局字体锁，并排除 `[data-pmono]`、`code`、`pre`。
+- 回复正文：行高；Claude 骨架仅对 Markdown 正文（`p`、`li`、`blockquote`、`h1`–`h6` 及其后代）换衬线体，不改截断提示等非正文 UI，并排除 `[data-pmono]`、`code`、`pre`、`[data-paseo-markdown-tag="code|pre"]` 及其后代。
 - 代码块和行内代码：圆角、细边、轻微底色差、行内 code 的胶囊内边距。
 - 工具组行 `tool-call-group` 和单条行 `tool-call-badge`：改成 Claude 式灰字行，去掉左侧 22px 图标位，末尾补 `›`，hover 变亮，保留原生 shimmer。两者必须同时改。
 - 折叠轮次的摘要行（`turn-summary`）：和工具组行同一视觉语言。

@@ -129,11 +129,11 @@ function buildCss(skeleton: Preferences["skeleton"]): string {
   const internalDividerDark = t.hairlineDividers ? "rgb(255 255 255 / 7%)" : "transparent";
   const internalDividerLight = t.hairlineDividers ? "rgb(0 0 0 / 7%)" : "transparent";
 
-  // Claude 骨架正文衬线体：带 !important 压过 Markdown 段落的内联 font-family 与 Paseo 全局字体锁，
-  // 覆盖段落、列表及 strong/em 等行内元素，同时排除所有代码与等宽区域。
+  // Claude 骨架正文衬线体：仅作用于 Markdown 正文（段落、列表项、引用、标题及其非代码后代），
+  // 带 !important 压过段落内联 font-family 与 Paseo 全局字体锁，避免影响截断提示等非正文 UI。
   const serifRule = t.bodyFontFamily
     ? `
-#root [data-testid="assistant-message"] *:not([data-pmono]):not([data-pmono] *):not(code):not(code *):not(pre):not(pre *):not([data-paseo-markdown-tag="code"]):not([data-paseo-markdown-tag="code"] *):not([data-paseo-markdown-tag="pre"]):not([data-paseo-markdown-tag="pre"] *) {
+#root [data-testid="assistant-message"] :is(p, li, blockquote, h1, h2, h3, h4, h5, h6, p *, li *, blockquote *, h1 *, h2 *, h3 *, h4 *, h5 *, h6 *):not([data-pmono]):not([data-pmono] *):not(code):not(code *):not(pre):not(pre *):not([data-paseo-markdown-tag="code"]):not([data-paseo-markdown-tag="code"] *):not([data-paseo-markdown-tag="pre"]):not([data-paseo-markdown-tag="pre"] *) {
   font-family: ${t.bodyFontFamily} !important;
   letter-spacing: 0.005em;
 }
@@ -317,10 +317,6 @@ div:has(> [data-testid="left-sidebar-resize-handle"]) {
 *::-webkit-scrollbar-thumb:hover {
   background: var(--polish-scrollbar-hover);
   background-clip: content-box;
-}
-
-[data-overlay-scrollbar="true"]::-webkit-scrollbar {
-  display: none;
 }
 `;
 }
