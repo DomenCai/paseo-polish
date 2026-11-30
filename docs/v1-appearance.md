@@ -27,9 +27,9 @@
 - 形态数值一律来自 `client/look/tokens.ts`；颜色用 Paseo 的 CSS 变量或 `color-mix`，以便跟随主题。
 
 **红线**（改坏了也只能是“退回原生样式”，不能白屏或错位）：
-- 只改装饰属性：`border-*`、`border-radius`、`box-shadow`、`background-color`、`backdrop-filter`、`line-height`、`letter-spacing`、`font-family`（仅正文）、`padding`（仅气泡和输入框）、`transition`、滚动条。
-- 不改 `display`、`position`、`flex`、宽高。
-- 选择器只用 `data-testid` 和 `data-*` 属性，不碰 React Native Web 生成的哈希类名，也不扫 CSSOM。
+- 只改装饰属性：`border-*`、`border-radius`、`box-shadow`、`background-color`、`backdrop-filter`、`line-height`、`letter-spacing`、`font-family`（仅正文）、`padding`（仅气泡、输入框和行内代码）、`transition`、滚动条。
+- 不改 `display`、`position`、`flex`、宽高。唯一例外：为去掉左侧 22px 图标槽，允许仅在精确选择器 `:is([data-testid="tool-call-group"], [data-testid="tool-call-badge"], [data-testid="turn-summary"]) > div:first-child > [role="button"] > div:first-child:has(svg)` 上使用 `max-width: 0`、`margin-right: 0`、`opacity: 0`、`overflow: hidden`；失配时整条不生效、退回原生。
+- 选择器只用 `data-testid`、`data-*`、语义标签及稳定语义属性（`[role]`、`[aria-*]`，以及仅用于提升特异性的 `#root`）；不碰 React Native Web 生成的哈希类名，不依赖内联 `style` 属性字符串，也不扫 CSSOM。
 
 **要改的目标**（testID 见 paseo-facts.md 的表）：
 - 输入框：圆角、细边、顶部内高光、阴影。用 `:not([data-testid="composer-fullscreen"])` 避开全屏模式。已核对 `APP/composer/dock/index.tsx`：桌面端输入框与消息区垂直并排，消息不从下方滚过，因此不加毛玻璃。
@@ -66,3 +66,7 @@
 - `cssLayer` 关闭后界面和原生完全一致。
 - 原生功能不受影响：rewind、Fork、粘贴图片、Ctrl+F、工具分组、折叠轮次。
 - iOS：能选到四套配色，不报错，CSS 层不生效。
+
+## 已知限制
+
+- 多个 daemon 同时安装并启用 Polish 时，桌面/网页端共用的 `<style id="polish-css">` 与 `<html data-polish-scheme>` 会相互覆盖。
