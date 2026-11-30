@@ -7,8 +7,8 @@ import type { ToolCallTimelineItem } from "@getpaseo/protocol/agent-types";
 import { z } from "zod";
 import { SKELETON_TOKENS, type SkeletonTokens } from "../../look/tokens";
 import { getPreferences, subscribePreferences } from "../../preferences-store";
-import { useExpanded } from "../expansion";
-import { getActiveReplicaManager, useReplicaSnapshot } from "../replica";
+import { setExpanded, useExpanded } from "../expansion";
+import { getActiveReplicaManager, useReplicaRow } from "../replica";
 import {
   describeCurrentStep,
   describeToolCall,
@@ -73,11 +73,12 @@ function useSkeletonTokens(): SkeletonTokens {
 }
 
 /**
- * 安全间距回收：宿主给非末尾插件行挂 16px 底距，末尾行挂 0px。
- * 只有副本确认下面仍有可见行时才温和回收，绝不对末项或 user_message 上方使用负边距。
+ * 安全间距回收（严格对齐宿主 layout.ts:314-336 与 spacing.ts:21-45）：
+ * 只有在“下面有可见行”且“下面可见行与当前行属于同一轮次”（保证无 completedFooter，宿主必然给了 16px 底距）
+ * 时才温和回收；跨轮、末项或下方为 user/other 时一律不加负边距。
  */
 function spacingCompensationStyle(meta: SpacingMeta | null, nested: boolean): ViewStyle | null {
-  if (nested || !meta || !meta.hasVisibleBelow) return null;
+  if (nested || !meta || !meta.hasVisibleBelow || !meta.belowInSameTurn) return null;
   const below: BelowRowKind = meta.belowKind;
   if (below === "work") return { marginBottom: -12 };
   if (below === "assistant") return { marginBottom: -10 };
@@ -110,23 +111,22 @@ function MemberToolRow({
   tokens: SkeletonTokens;
   compact: boolean;
 }) {
+  // 桌面与手机端统一使用展开记忆，卸载重挂后保持用户最后一次点击的状态。
   const [expanded, toggleExpanded] = useExpanded(agentId, rowKey);
-  const [modalOpen, setModalOpen] = useState(false);
   const [hovered, setHovered] = useState(false);
 
   const info = describeToolCall(call);
   const isRunning = call.status === "running";
   const isFailed = call.status === "failed";
-  const isOpen = compact ? modalOpen : expanded;
 
   const handlePress = () => {
-    if (compact) setModalOpen(true);
+    if (compact) setExpanded(agentId, rowKey, true);
     else toggleExpanded();
   };
 
   const titleColor = isFailed
     ? theme.colors.statusDanger
-    : hovered || isOpen
+    : hovered || expanded
       ? theme.colors.foreground
       : theme.colors.foregroundMuted;
 
@@ -178,7 +178,7 @@ function MemberToolRow({
           </Text>
         ) : null}
         <Icon
-          name={isOpen && !compact ? "ChevronDown" : "ChevronRight"}
+          name={expanded && !compact ? "ChevronDown" : "ChevronRight"}
           size={12}
           color={theme.colors.foregroundMuted}
         />
@@ -193,8 +193,8 @@ function MemberToolRow({
       {compact ? (
         <Modal
           title={info.target ? `${info.verb} · ${info.target}` : info.verb}
-          open={modalOpen}
-          onOpenChange={setModalOpen}
+          open={expanded}
+          onOpenChange={(open) => setExpanded(agentId, rowKey, open)}
         >
           <Modal.Content>
             <ToolDetailView call={call} theme={theme} tokens={tokens} inModal />
@@ -219,7 +219,6 @@ function MemberReasoningRow({
   compact: boolean;
 }) {
   const [expanded, toggleExpanded] = useExpanded(agentId, member.key);
-  const [modalOpen, setModalOpen] = useState(false);
   const [hovered, setHovered] = useState(false);
 
   const duration = formatDurationMs(member.durationMs);
@@ -231,7 +230,7 @@ function MemberReasoningRow({
   const preview = singleLine(member.text, 56);
 
   const handlePress = () => {
-    if (compact) setModalOpen(true);
+    if (compact) setExpanded(agentId, member.key, true);
     else toggleExpanded();
   };
 
@@ -281,7 +280,11 @@ function MemberReasoningRow({
       ) : null}
 
       {compact ? (
-        <Modal title={label} open={modalOpen} onOpenChange={setModalOpen}>
+        <Modal
+          title={label}
+          open={expanded}
+          onOpenChange={(open) => setExpanded(agentId, member.key, open)}
+        >
           <Modal.Content>
             <Markdown>{member.text}</Markdown>
           </Modal.Content>
@@ -506,15 +509,13 @@ function FailedToolBlock({
   nested?: boolean;
 }) {
   const [expanded, toggleExpanded] = useExpanded(agentId, row.key);
-  const [modalOpen, setModalOpen] = useState(false);
   const [hovered, setHovered] = useState(false);
 
   const info = describeToolCall(row.call);
   const errorPreview = singleLine(formatErrorText(row.call.error), 52);
-  const isOpen = compact ? modalOpen : expanded;
 
   const handlePress = () => {
-    if (compact) setModalOpen(true);
+    if (compact) setExpanded(agentId, row.key, true);
     else toggleExpanded();
   };
 
@@ -544,7 +545,7 @@ function FailedToolBlock({
           </Text>
         ) : null}
         <Icon
-          name={isOpen && !compact ? "ChevronDown" : "ChevronRight"}
+          name={expanded && !compact ? "ChevronDown" : "ChevronRight"}
           size={13}
           color={theme.colors.foregroundMuted}
         />
@@ -566,8 +567,8 @@ function FailedToolBlock({
       {compact ? (
         <Modal
           title={`${info.verb}${info.target ? ` · ${info.target}` : ""}`}
-          open={modalOpen}
-          onOpenChange={setModalOpen}
+          open={expanded}
+          onOpenChange={(open) => setExpanded(agentId, row.key, open)}
         >
           <Modal.Content>
             <ToolDetailView call={row.call} theme={theme} tokens={tokens} inModal />
@@ -699,15 +700,15 @@ export function WorkGroupRenderer({
   theme,
   layout,
 }: PluginTimelineItemProps<WorkGroupRowData>) {
-  const snapshot = useReplicaSnapshot(agentId);
+  const state = useReplicaRow(agentId, "work_group", item.data.groupKey);
   const tokens = useSkeletonTokens();
-  const group = snapshot.model.groupsByKey.get(item.data.groupKey);
+  const group = state.row;
 
-  // 向上翻历史遇到副本尚未覆盖的条目时，按需触发向前分页补齐。
+  // 深历史连续补齐：每拉完一页（oldestSeq 推进）若仍未覆盖当前可见行且 hasOlder，继续按游标向前补齐。
   useEffect(() => {
-    if (!snapshot.ready || group || !snapshot.hasOlder) return;
+    if (!state.ready || group || !state.hasOlder) return;
     getActiveReplicaManager()?.get(agentId)?.requestOlderHistory();
-  }, [agentId, group, snapshot.hasOlder, snapshot.ready]);
+  }, [agentId, group, state.hasOlder, state.oldestSeq, state.ready]);
 
   if (group) {
     return (
@@ -721,7 +722,6 @@ export function WorkGroupRenderer({
     );
   }
 
-  // 引导/历史加载过渡态：渲染单条降级工作组，确保可点开且不白屏。
   if (isToolCallLike(item.data.fallbackCall)) {
     const call = item.data.fallbackCall;
     const member: WorkMember = {
@@ -743,6 +743,7 @@ export function WorkGroupRenderer({
       reasoningOnly: false,
       hasVisibleBelow: false,
       belowKind: null,
+      belowInSameTurn: false,
     };
     return (
       <WorkGroupBlock
@@ -765,6 +766,7 @@ export function WorkGroupRenderer({
       durationMs: null,
       hasVisibleBelow: false,
       belowKind: null,
+      belowInSameTurn: false,
     };
     return (
       <ThinkingBlock agentId={agentId} group={fallbackThinking} theme={theme} tokens={tokens} />
@@ -779,14 +781,14 @@ export function ThinkingRenderer({
   item,
   theme,
 }: PluginTimelineItemProps<ThinkingRowData>) {
-  const snapshot = useReplicaSnapshot(agentId);
+  const state = useReplicaRow(agentId, "thinking", item.data.groupKey);
   const tokens = useSkeletonTokens();
-  const group = snapshot.model.thinkingByKey.get(item.data.groupKey);
+  const group = state.row;
 
   useEffect(() => {
-    if (!snapshot.ready || group || !snapshot.hasOlder) return;
+    if (!state.ready || group || !state.hasOlder) return;
     getActiveReplicaManager()?.get(agentId)?.requestOlderHistory();
-  }, [agentId, group, snapshot.hasOlder, snapshot.ready]);
+  }, [agentId, group, state.hasOlder, state.oldestSeq, state.ready]);
 
   if (group) {
     return <ThinkingBlock agentId={agentId} group={group} theme={theme} tokens={tokens} />;
@@ -802,6 +804,7 @@ export function ThinkingRenderer({
       durationMs: null,
       hasVisibleBelow: false,
       belowKind: null,
+      belowInSameTurn: false,
     };
     return <ThinkingBlock agentId={agentId} group={fallbackGroup} theme={theme} tokens={tokens} />;
   }
@@ -815,14 +818,14 @@ export function FailedToolRenderer({
   theme,
   layout,
 }: PluginTimelineItemProps<FailedToolRowData>) {
-  const snapshot = useReplicaSnapshot(agentId);
+  const state = useReplicaRow(agentId, "failed_tool", item.data.rowKey);
   const tokens = useSkeletonTokens();
-  const row = snapshot.model.failedByKey.get(item.data.rowKey);
+  const row = state.row;
 
   useEffect(() => {
-    if (!snapshot.ready || row || !snapshot.hasOlder) return;
+    if (!state.ready || row || !state.hasOlder) return;
     getActiveReplicaManager()?.get(agentId)?.requestOlderHistory();
-  }, [agentId, row, snapshot.hasOlder, snapshot.ready]);
+  }, [agentId, row, state.hasOlder, state.oldestSeq, state.ready]);
 
   if (row) {
     return (
@@ -845,6 +848,7 @@ export function FailedToolRenderer({
       timestampMs: Date.now(),
       hasVisibleBelow: false,
       belowKind: null,
+      belowInSameTurn: false,
     };
     return (
       <FailedToolBlock
@@ -866,14 +870,14 @@ export function TurnSummaryRenderer({
   theme,
   layout,
 }: PluginTimelineItemProps<TurnSummaryRowData>) {
-  const snapshot = useReplicaSnapshot(agentId);
+  const state = useReplicaRow(agentId, "folded_turn", item.data.turnKey);
   const tokens = useSkeletonTokens();
-  const turn = snapshot.model.turnsByKey.get(item.data.turnKey);
+  const turn = state.row;
 
   useEffect(() => {
-    if (!snapshot.ready || turn || !snapshot.hasOlder) return;
+    if (!state.ready || turn || !state.hasOlder) return;
     getActiveReplicaManager()?.get(agentId)?.requestOlderHistory();
-  }, [agentId, turn, snapshot.hasOlder, snapshot.ready]);
+  }, [agentId, turn, state.hasOlder, state.oldestSeq, state.ready]);
 
   if (!turn) return null;
 

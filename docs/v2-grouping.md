@@ -18,60 +18,58 @@
 1. **调用顺序与缓存**：
    - `APP/agent-stream/presentation.ts:187-198` 按先 `tail`（历史，默认 `phase="complete"`）后 `head`（实时，`assistantPhase="streaming"`）的顺序调用 `projectPluginTimelineItems`，同段内按数组时间正序（旧→新）逐条调用。`projection.ts:80-87` 会对 `status==="running"` 的 `tool_call` 和 `status==="loading"` 的 `reasoning` 传 `phase="streaming"`。
    - `projectionCache` 是 `WeakMap<TimelineItemTransform, WeakMap<StreamItem, ...>>`。动态增删 transformer 时，`evaluate.ts:213-228` 触发 `pluginRegistry.publish()` -> `useInstalledTimelineTransform` 生成新的函数引用，旧缓存整张失效并触发当前窗口全量重算。
-   - **避免闪烁策略**：采用双 ID 交替注册（先 `add` 新代 ID 再同 tick 移除旧代 ID），无“空窗恢复原生行”的闪烁；仅在成员身份/组结构/轮次折叠状态改变时做 80ms 节流重算，组内输出与步骤更新由 renderer 订阅副本原地 $O(1)$ 刷新。长会话下几百条纯 Map 查找 + 对象构造耗时亚毫秒级（实际桌面滚动流畅度待界面确认）。
+   - **避免闪烁策略**：采用双 ID 交替注册（先 `add` 新代 ID 再同 tick 移除旧代 ID），无“空窗恢复原生行”的闪烁；仅在成员身份/组结构/轮次折叠状态改变时做 80ms 节流重算，组内输出与步骤更新通过按 `(kind, key)` 细粒度订阅 + 结构共享仅刷新发生变化的 1 行。
 2. **移除无痕**：
    - `APP/plugins/timeline/projection.ts:126` 用 `items.flatMap(...)` 收集结果；返回 `{ items: [] }` 的源条目会直接从 `historyRows` / `head` 中剔除，后续 `layoutStream` 与 `getGapBetweenStreamItems` 完全看不到它，确认 **不占位、无间距**（视觉待界面确认）。
-3. **副本对齐与 `agentId` 引导**：
+3. **副本对齐与严格归属判定**：
    - 关键约束：`transform({ item, phase })` **不传 `agentId`**，只有 renderer 的 props 带 `agentId`。
-   - **引导机制**：未建副本的 agent 首次渲染时，未命中索引的 `tool_call` / `reasoning` 产出带原始快照的降级插件行；任意一条挂载后 renderer 拿到 `agentId`，立即建立该 agent 的时间线副本并触发一次节流重算，整页收敛为分组形态。
-   - **精确对齐**：实测真实会话（Codex `exec-<uuid>`、Gemini `call_<digits>`），`tool_call` 用 `callId` $O(1)$ 对齐；`assistant_message` 优先用 `messageId` $O(1)$ 对齐，无 `messageId` 时降级文本匹配；`reasoning` 无 id，采用“文本指纹 + 同微任务重算顺序游标 + 尾部流式前缀互相包含”三级匹配，空白思考直接忽略。向上翻历史遇到副本未覆盖条目时，由降级行按需触发 `direction: "before"` 向前分页补齐。
+   - **硬性不变量**：只有明确确认“当前 agent 的当前条目”归属时才允许返回 `{ items: [] }`；跨多 agent 命中、同 agent 多条同文本且角色不一致（非全量重算周期或非唯一流式条目）、或副本尚未覆盖时，一律降级显示单条插件行（对 `assistant_message` 返回 `undefined` 留给原生），绝不跨 agent 吸收或误隐藏。
+   - **引导机制**：未建副本的会话通过首条降级插件行挂载拿到 `agentId` 建立副本；`turnFold=codex` 下仅有连续多段回复、没有工具与非空思考的会话，由 `assistant_message` transformer 保持原生返回的同时触发节流的后台发现（扫描最近会话尾页）激活副本。向上翻深历史时，降级行随 `oldestSeq` 推进按游标持续向前补齐直到命中或 `hasOlder=false`。
 4. **实时跳动**：
    - 宿主订阅与插件 `timeline.subscribe` 并行到达，新调用可能早几毫秒进入 transformer。
-   - **消抖方案**：当全局仅有 1 个运行中的活跃副本且其尾部正处于开放工作组时，新到达的流式 `tool_call`（非独立失败行）直接乐观吸收进该组尾部，原地更新组头当前步骤并令 transformer 返回 `{ items: [] }`，待 `timeline.subscribe` 送达同 `callId` 后无感落位，零跳动、零重算。多 agent 同时运行时为避免跨 agent 误归属，退回“短暂停留单行再并入”（实际视觉观感待界面确认）。
+   - 为避免在切会话或多 agent 并发时把 B 会话的首条调用误吸收到 A，不做跨 agent 乐观吸收；新调用先于副本到达时会短暂单独成行，待 `timeline.subscribe` 落位并经 80ms 节流重算后并入工作组（已在设置页提示该已知代价）。
 5. **插件行间距**：
-   - `APP/agent-stream/spacing.ts:15-45` 把所有 `kind==="plugin"` 行视为非工作行，只要 `belowItem !== null` 且无 `completedFooter`，宿主就在 `StreamItemWrapper` 上给它固定 `marginBottom: 16`；列表末项底下固定为 `0`。
-   - **安全回收方案**：绝不对末项或 `user_message` 上方使用负边距；利用副本已知的下一条可见行类型（`belowKind`），仅当 `hasVisibleBelow === true` 时在容器底部温和回收：下方为另一工作行时回收到 4px（`marginBottom: -12`），下方为 `assistant_message` 时回收到 6px（`marginBottom: -10`），其余为 `0`（实际视觉间距待界面确认）。
+   - `APP/agent-stream/spacing.ts:15-45` 与 `APP/agent-stream/layout.ts:314-336`：插件行在 `belowItem !== null` 且无 `completedFooter` 时宿主给 `marginBottom: 16`；列表末项或跨轮挂 `completedFooter` 时 `gapBelow=0`。
+   - **安全回收方案**：仅当副本确认 `hasVisibleBelow && belowInSameTurn`（与下方可见项同属一轮，保证无 `completedFooter`）且下方为 `work` 或 `assistant` 时才温和回收（`-12` / `-10`）；跨轮、末项或下方为 `user`/`other` 时一律不回收。
 
 ## 架构
 
 ### 目录结构（`client/grouping/`）
 
-- `types.ts`：时间线副本条目、工作组、独立思考段、独立失败行、折叠轮次及角色索引类型。
-- `replica.ts`：按 `agentId` 单例的时间线副本与全局查询管理器（`ReplicaManager`）。
-  - 引用计数：该 agent 有任意插件行挂载时持有，全部卸载后延迟 5s 释放（避免滚动/重算瞬间闪断）。
-  - `timeline.refetch({ direction: "tail", projection: "projected", limit: 150, wholeTurns: true })` 拉当前窗口，并用 `timeline.subscribe` 接实时事件（增量合并同 `callId` 工具、拼接流式 `reasoning` 与同 `messageId` 回复，处理 `turn_started/completed/failed/canceled`、`subscription_restored` 补拉与 `replacement` 重建）。
-  - 向上翻历史遇到副本未覆盖条目时，按需以 `direction: "before", limit: 200, wholeTurns: true` 向前分页补齐。
-  - 单活跃运行中 agent 且尾部为开放工作组时，对先于 `timeline.subscribe` 到达的流式 `tool_call` 做乐观吸收，消除单行跳动。
+- `types.ts`：时间线副本条目、工作组、独立思考段、独立失败行、折叠轮次、行级订阅状态及同轮间距元数据类型。
+- `replica.ts`：按 `agentId` 单例的时间线副本（`AgentReplica`）与严格归属查询管理器（`ReplicaManager`）。
+  - 引用计数：该 agent 有任意插件行挂载时持有，全部卸载后延迟 5s 释放。
+  - 并发与一致性：`tailRequestId` + `epochGeneration` 单调计数器丢弃过时响应，确保 `replacement` 不会被旧尾拉覆盖；`applyTailPage` 合并时保留同 epoch 中 `seqStart > pageMaxSeq` 与更新的同 `callId` 实时事件；请求失败记录 `console.warn` 并按指数退避（最多 3 次）重试，重连或再次挂载可恢复。
+  - 深历史连续补齐：`oldestSeq` 变化驱动未命中降级行按游标持续 `direction: "before"` 补齐（上限 25 页）。
+  - 按行订阅（`useReplicaRow`）：按 `(kind, key)` 独立注册监听，配合 `model.ts` 结构共享，仅通知实际发生变化的行。
 - `model.ts`：纯函数分段引擎（`compileGroupingModel`）。
-  - 按 `turnId` / `user_message` 切轮次，轮次内以 `assistant_message`、原生保留行（`todo`、`error`、`notification`、`compaction`）及 `surfaceFailures` 失败调用为界切工作组；`agentMessage.event === "message"` 留给宿主按用户消息渲染。
-  - `thinking=separate` 时思考单独成段，相邻多段合并为一行；`thinking=grouped` 时思考并入工作组。
-  - `turnFold=codex` 时，已完成轮次在最后一条回复之前的所有工作过程与中间回复收进一行轮次摘要；进行中的轮次与最后一条回复永不接管。
-  - 稳定键：有工具调用的工作组取首个 `callId`（`g:<callId>`），纯思考段取 `t:<seqStart>`，失败行取 `f:<callId>`，轮次取 `turn:<turnId>` 或 `turn-seq:<seqStart>`。
-  - 输出紧凑的 `structuralSignature`（仅编码影响 transformer 角色映射的结构变化），并预计算每个可见插件行下方的邻居类型（`hasVisibleBelow` / `belowKind`）供安全间距回收。
-- `summary.ts`：工具分类计数、运行中当前步骤文案（`Running npm test…`）、完成汇总文案（`Ran 5 commands, read 3 files`）、Codex 轮次摘要（`Worked · edited 2 files, ran 5 commands`）及轻量文本指纹。
-- `expansion.ts`：
-  - 展开记忆：模块内存里的 `Map<agentId, Map<rowKey, boolean>>` + 按 key 细粒度订阅（`useExpanded`），工作组、成员行、思考行、失败行、轮次摘要行共用。默认收起，只按用户点击更新，运行→完成不改写，卸载再挂载保持。
-  - 思考时长观察：仅在本机实时观察到流式思考时记录起止时间戳，历史回放不显示秒数。
+  - 轮次切分严格对齐宿主 `continuesTimelineTurn` 与 `isTimelineTurnTrigger`：同一 `turnId` 内插入 steer `user_message` 留在同一轮，不拆分也不复用 `turn:<id>`。
+  - `thinking=separate` 时思考单独成段、相邻多段合并；`thinking=grouped` 时思考并入工作组。
+  - `turnFold=codex` 时跳过空白思考再选 `turn_head`，保证已完成轮次必有唯一可展开摘要，最后一条回复与进行中轮次永不接管。
+  - 稳定键：工作组键永远取首个成员标识（首成员是 `tool_call` 取 `g:<callId>`，首成员是 `reasoning` 取 `gt:<firstSeq>`），后续追加不同类型成员不改变组键；支持传入 `previous` 复用未变更行对象引用。
+- `summary.ts`：工具分类计数、单省略号运行中当前步骤文案（`Running npm test…`）、完成汇总文案、Codex 轮次摘要及轻量文本指纹。
+- `expansion.ts`：模块内存里的 `Map<agentId, Map<rowKey, boolean>>`（桌面就地展开与手机端 `Modal` 全部走此记忆）及本机实时流式思考时长观察表。
 - `components/`：
-  - `shimmer-text.tsx`：基于 `Animated.Text` 的运行中微光动画，全平台一致。
-  - `tool-detail.tsx`：第三层详情视图（shell 命令/退出码/输出与复制、read 路径与内容、edit diff、write 内容、search 查询与结果、fetch、sub_agent、worktree_setup、plan Markdown、unknown JSON、失败错误横幅）。
-  - `rows.tsx`：4 个宿主 Renderer（`polish-work-group`、`polish-thinking`、`polish-failed-tool`、`polish-turn-summary`），桌面就地展开（运行中展开自动滚动到底部最新调用），手机（`layout.compact`）第三层详情用宿主 `Modal` 打开；颜色读 `theme`，形态读 `SKELETON_TOKENS[skeleton]`。
-- `index.ts`：`installGrouping(client)` 入口。
-  - 仅在 `grouping=plugin` 时注册 4 个 renderer 与对应 transformer（`tool_call`、`reasoning`，仅 `turnFold=codex` 时注册 `assistant_message`）；切回 `native` 时全部移除并释放副本。
-  - 仅在 `structuralSignature` 变化或偏好变更时，以 80ms 节流并用双 ID（`-a` / `-b`）交替注册新代再移除旧代，触发宿主重算且无空窗闪烁。
+  - `shimmer-text.tsx`：跨平台 `Animated.Text` 运行中微光动画。
+  - `tool-detail.tsx`：第三层详情视图（shell、read、edit diff、write 明确标注“写入内容”、search、fetch、sub_agent、worktree_setup、plan、unknown JSON、错误横幅）。
+  - `rows.tsx`：4 个宿主 Renderer（`polish-work-group`、`polish-thinking`、`polish-failed-tool`、`polish-turn-summary`），均使用按行订阅 `useReplicaRow` 与统一展开记忆。
+- `index.ts`：`installGrouping(client)` 入口，互斥启停、双 ID 交替节流重算与全量重算窗口标记（`beginFullRecomputePass`）。
 
-### 复杂度与长会话性能
+### 复杂度与长会话实测
 
-- **实时工具/流式更新**：副本通过 `indexByCallId` 实现 $O(1)$ 原地更新，文本 chunk 尾部追加 $O(1)$。
-- **分段模型编译**：`compileGroupingModel` 为单遍线性扫描 $O(W)$（$W$ 为当前副本已加载条数，首屏 `limit=150`）。实测 730 条长会话（600 个工具调用 + 100 段思考 + 10 轮）平均编译耗时约 `0.33ms`。
-- **宿主重算触发**：组内输出/状态/当前步骤/计数变化不改变 `structuralSignature`，触发 **0 次** transformer 重算，仅由对应组头通过 `useSyncExternalStore` 做 $O(1)$ 局部重渲染；只有组结构、分页合并或轮次完成折叠变化时才做 80ms 节流全量重算（$O(N)$，$N$ 为宿主已挂载窗口条数）。
+- **实时工具/流式更新**：副本通过 `indexByCallId` 实现 $O(1)$ 原地更新，文本 chunk 尾部追加 $O(1)$；每次更新后 `compileGroupingModel` 执行单遍线性扫描 $O(W)$（$W$ 为当前副本已拉取条数，首屏 `limit=150`）并做结构共享复用未变更行。
+- **逐字流式压测结果**（730 条长会话：600 个工具调用 + 100 段思考 + 10 轮，20 个工作组同时订阅，连续 100 次流式输出更新）：
+  - 单次更新平均耗时：`0.22ms/tick`；
+  - 每次更新通知重渲染的行数：`1.00` 行（仅当前流式输出的 1/20 组，其余 19 个历史组 0 次重渲染）；
+  - 触发宿主 transformer 重算次数：`0` 次。
+- **宿主重算触发**：仅当 `structuralSignature`（组结构、分页合并或轮次完成折叠状态）变化时按 80ms 节流触发一次 $O(N)$ 重算。
 
 ## 已知代价
 
-- 每个打开的 agent 会多一份时间线拉取（首屏 150 条）与实时订阅。
-- 多 agent 同时运行且均处于流式工具调用时，新调用到达可能有短暂的“先单行再并入组”跳动；单活跃 agent 场景已通过乐观吸收消除。
-- 被移除的组成员和 Codex 模式被折叠的中间回复，原生 Ctrl+F 搜不到。
-- 原生“聊天显示”必须设为「完整」，否则原生折叠轮次会把插件行折成计数为 0 的摘要（设置页已有提示）。
+- 每个打开的会话会多一份时间线拉取（首屏 150 条）与实时订阅。
+- 新工具调用先于插件订阅到达时，可能短暂单独成行再收进工作组。
+- 被收起的组成员、思考和 Codex 模式被折叠的中间回复，原生 Ctrl+F 搜不到。
+- 原生“聊天显示”必须设为「完整」，否则原生折叠轮次会把插件行折成计数为 0 的摘要（以上四项均已在设置页 V2 选项提示中说明）。
 
 ## 验收
 

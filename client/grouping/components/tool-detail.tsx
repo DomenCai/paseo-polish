@@ -277,7 +277,7 @@ function renderDetailBody(
             {detail.filePath}
           </Text>
           {detail.content ? (
-            <CodeBlock label="Content" content={detail.content} theme={theme} radius={radius} maxHeight={maxHeight} />
+            <CodeBlock label="写入内容" content={detail.content} theme={theme} radius={radius} maxHeight={maxHeight} />
           ) : null}
         </View>
       );

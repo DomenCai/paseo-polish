@@ -103,6 +103,9 @@ export function installGrouping(client: PluginClientContext): () => void {
     const currentManager = manager;
     if (!installed || !currentManager) return;
 
+    // 标记接下来由宿主触发的同步遍历为全量重算，允许相同文本在全量遍历内按顺序游标消费。
+    currentManager.beginFullRecomputePass();
+
     // 使用交替代 ID：先注册新代再移除旧代，避免重算瞬间退回原生行造成闪烁。
     generation = generation === "a" ? "b" : "a";
     const suffix = generation;
@@ -112,12 +115,13 @@ export function installGrouping(client: PluginClientContext): () => void {
       client.addTimelineTransformer({
         id: `polish-grouping-tool-${suffix}`,
         query: { itemType: "tool_call" },
-        transform({ item, phase }) {
+        transform({ item }) {
           if (isAgentMessagePrompt(item)) return undefined;
-          const role = currentManager.lookupToolCall(item, phase);
+          const role = currentManager.lookupToolCall(item);
           if (role) return roleToResult(role);
 
-          // 尚未建副本或正在向前回溯历史：输出降级插件行，挂载后由 renderer 拿到 agentId 建立副本。
+          // 确认不了归属时一律降级为单条插件行（绝不盲目隐藏或跨 agent 吸收），
+          // 挂载后由 renderer 拿到 agentId 建立副本并收敛。
           const activePrefs = getPreferences();
           if (activePrefs.surfaceFailures && item.status === "failed") {
             return {
@@ -201,7 +205,7 @@ export function installGrouping(client: PluginClientContext): () => void {
     );
 
     // 仅在 turnFold=codex 时接入 assistant_message，Claude 模式完全零侵入。
-    // 即使在 Codex 模式下，最后一条回复和所有流式回复也永远返回 undefined 留给原生渲染。
+    // 最后一条回复、所有流式回复及未确认归属的回复永远返回 undefined 留给原生渲染。
     if (prefs.turnFold === "codex") {
       nextCleanups.push(
         client.addTimelineTransformer({
@@ -210,8 +214,10 @@ export function installGrouping(client: PluginClientContext): () => void {
           transform({ item, phase }) {
             if (phase === "streaming") return undefined;
             const role = currentManager.lookupAssistantMessage(item.text, item.messageId);
-            if (!role) return undefined;
-            return roleToResult(role);
+            if (role) return roleToResult(role);
+            // 纯多段回复会话可能无工具与非空思考行，后台节流发现归属会话并建立副本。
+            currentManager.discoverAgentForAssistant(item.text, item.messageId);
+            return undefined;
           },
         }),
       );
@@ -309,7 +315,6 @@ export function installGrouping(client: PluginClientContext): () => void {
         turnFold: next.turnFold,
         surfaceFailures: next.surfaceFailures,
       });
-      // turnFold 切换涉及 assistant_message transformer 的增删，直接立即重注册。
       if (next.turnFold !== prev.turnFold) {
         if (recomputeTimer !== null) {
           clearTimeout(recomputeTimer);

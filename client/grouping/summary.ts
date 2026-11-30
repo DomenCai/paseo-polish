@@ -138,10 +138,17 @@ export function shortPath(filePath: string): string {
   return `${parts[parts.length - 2]}/${parts[parts.length - 1]}`;
 }
 
-export function singleLine(text: string, maxLength = 64): string {
+export function singleLine(text: string, maxLength = 64, appendEllipsis = true): string {
   const compact = text.replace(/\s+/g, " ").trim();
   if (compact.length <= maxLength) return compact;
-  return `${compact.slice(0, maxLength - 1)}…`;
+  const slice = compact.slice(0, maxLength - 1).replace(/[….\s]+$/, "");
+  return appendEllipsis ? `${slice}…` : slice;
+}
+
+/** 保证文案末尾只有一个省略号，避免截断后再拼接产生 “……”。 */
+function withSingleEllipsis(text: string): string {
+  const trimmed = text.replace(/(?:…|\.{3})+$/, "").trimEnd();
+  return `${trimmed}…`;
 }
 
 /** 运行中组头显示的“当前步骤”文案。 */
@@ -153,29 +160,39 @@ export function describeCurrentStep(member: WorkMember): string {
   const detail = call.detail;
   switch (detail.type) {
     case "shell":
-      return detail.command ? `Running ${singleLine(detail.command, 56)}…` : "Running command…";
+      return detail.command
+        ? withSingleEllipsis(`Running ${singleLine(detail.command, 56, false)}`)
+        : "Running command…";
     case "read":
-      return detail.filePath ? `Reading ${shortPath(detail.filePath)}…` : "Reading file…";
+      return detail.filePath ? withSingleEllipsis(`Reading ${shortPath(detail.filePath)}`) : "Reading file…";
     case "edit":
-      return detail.filePath ? `Editing ${shortPath(detail.filePath)}…` : "Editing file…";
+      return detail.filePath ? withSingleEllipsis(`Editing ${shortPath(detail.filePath)}`) : "Editing file…";
     case "write":
-      return detail.filePath ? `Writing ${shortPath(detail.filePath)}…` : "Writing file…";
+      return detail.filePath ? withSingleEllipsis(`Writing ${shortPath(detail.filePath)}`) : "Writing file…";
     case "search":
-      return detail.query ? `Searching "${singleLine(detail.query, 44)}"…` : "Searching…";
+      return detail.query
+        ? withSingleEllipsis(`Searching "${singleLine(detail.query, 44, true)}"`)
+        : "Searching…";
     case "fetch":
-      return detail.url ? `Fetching ${singleLine(detail.url, 48)}…` : "Fetching URL…";
+      return detail.url
+        ? withSingleEllipsis(`Fetching ${singleLine(detail.url, 48, false)}`)
+        : "Fetching URL…";
     case "worktree_setup":
-      return detail.branchName ? `Setting up ${detail.branchName}…` : "Setting up worktree…";
+      return detail.branchName
+        ? withSingleEllipsis(`Setting up ${detail.branchName}`)
+        : "Setting up worktree…";
     case "sub_agent":
       return detail.description
-        ? `${singleLine(detail.description, 56)}…`
-        : `Running ${detail.subAgentType || "sub-agent"}…`;
+        ? withSingleEllipsis(singleLine(detail.description, 56, false))
+        : withSingleEllipsis(`Running ${detail.subAgentType || "sub-agent"}`);
     case "plan":
       return "Updating plan…";
     case "plain_text":
-      return detail.label ? `${singleLine(detail.label, 56)}…` : `Running ${call.name}…`;
+      return detail.label
+        ? withSingleEllipsis(singleLine(detail.label, 56, false))
+        : withSingleEllipsis(`Running ${call.name}`);
     case "unknown":
-      return `Running ${call.name}…`;
+      return withSingleEllipsis(`Running ${call.name}`);
   }
 }
 

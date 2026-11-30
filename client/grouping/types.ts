@@ -5,15 +5,14 @@ export type GroupingPreferences = Pick<Preferences, "thinking" | "turnFold" | "s
 
 /** 副本内保存的一条时间线记录。 */
 export interface TimelineEntry {
-  /** 服务端单调序号起点；实时流尚未落盘或乐观写入时为递增虚拟序号。 */
+  /** 服务端单调序号起点；无服务端序号的实时事件使用递增虚拟序号。 */
   seqStart: number;
   seqEnd: number;
   timestampMs: number;
   turnId?: string;
+  epoch?: string;
   item: AgentTimelineItem;
-  /** 本地乐观吸收的临时条目，等待真实订阅事件覆盖。 */
-  optimistic?: boolean;
-  /** 当前是否仍在流式输出（仅尾部 reasoning 或 running tool_call）。 */
+  /** 当前是否仍在流式输出（尾部 reasoning 或 running tool_call）。 */
   streaming?: boolean;
 }
 
@@ -22,6 +21,8 @@ export type BelowRowKind = "work" | "assistant" | "user" | "other" | null;
 export interface SpacingMeta {
   hasVisibleBelow: boolean;
   belowKind: BelowRowKind;
+  /** 下方可见项是否与当前行处于同一轮；跨轮时宿主可能挂 completedFooter(gapBelow=0)，禁止回收间距。 */
+  belowInSameTurn: boolean;
 }
 
 export type WorkMember =
@@ -118,13 +119,28 @@ export interface CompiledGroupingModel {
   reasoningByFingerprint: ReadonlyMap<string, readonly ReasoningRoleEntry[]>;
   /** 仅编码会影响 transformer 产出的结构签名，用于决定是否需要触发宿主重算。 */
   structuralSignature: string;
-  /** 尾部是否正处于可乐观吸收新 tool_call 的开放工作组。 */
-  tailOpenWorkGroupKey: string | null;
+}
+
+export type ReplicaRowKind = "work_group" | "thinking" | "failed_tool" | "folded_turn";
+
+export type ReplicaRowByKind = {
+  work_group: WorkGroup;
+  thinking: ThinkingGroup;
+  failed_tool: FailedToolRow;
+  folded_turn: FoldedTurn;
+};
+
+export interface ReplicaRowState<K extends ReplicaRowKind> {
+  row: ReplicaRowByKind[K] | undefined;
+  ready: boolean;
+  hasOlder: boolean;
+  oldestSeq: number | null;
 }
 
 export interface ReplicaSnapshot {
   version: number;
   ready: boolean;
   hasOlder: boolean;
+  oldestSeq: number | null;
   model: CompiledGroupingModel;
 }
