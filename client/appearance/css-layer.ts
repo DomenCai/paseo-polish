@@ -149,8 +149,9 @@ function buildCss(skeleton: Preferences["skeleton"]): string {
   const nonFileHref = ["http:", "https:", "mailto:", "tel:", "sms:", "geo:", "data:", "javascript:", " ", "\\9 ", "\\a ", "\\a0 ", "#"]
     .map((prefix) => `[href^="${prefix}" i]`)
     .join(", ");
-  // 含 ? 的目标是查询链接（宿主判为忽略），文件路径基本不含 ?。
-  const notWebLink = `[href]:not([href=""], ${nonFileHref}, [href*="://"], [href*="?"])`;
+  // 含 ? 的目标多为查询链接，文件路径基本不含 ?（代价：/tmp/a.ts?raw=1 这类写法不加标签）；
+  // /prompts:<名称> 是 Codex 自定义提示词命令的命名空间，含冒号但不是文件。
+  const notWebLink = `[href]:not([href=""], ${nonFileHref}, [href*="://"], [href*="?"], [href^="/prompts:" i])`;
   const fileLink = `[data-testid="assistant-message"] a:is([href^="file:" i], ${notWebLink}:is(:not([href^="/"]), [href*="."], [href*=":"]))`;
   const fileIcon = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z'/%3E%3Cpath d='M14 2v6h6'/%3E%3C/svg%3E")`;
 
