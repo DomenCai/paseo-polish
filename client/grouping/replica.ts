@@ -41,7 +41,7 @@ const MAX_CATCH_UP_FETCHES = 5;
 const VIRTUAL_SEQ_BASE = 1_000_000_000;
 
 export type AssistantLookupResult =
-  | { status: "matched"; role: ItemRole; segmentKey: string }
+  | { status: "matched"; role: ItemRole }
   | { status: "mismatch" }
   | { status: "unmatched" };
 
@@ -1152,23 +1152,19 @@ export class ReplicaManager {
     const exact = segments.filter((seg) => seg.text === text);
 
     if (exact.length === 1) {
-      return { status: "matched", role: exact[0]!.role, segmentKey: exact[0]!.segmentKey };
+      return { status: "matched", role: exact[0]!.role };
     }
     if (exact.length > 1) {
       const roles = exact.map((seg) => seg.role);
       if (allSameRole(roles)) {
-        return { status: "matched", role: roles[0]!, segmentKey: exact[0]!.segmentKey };
+        return { status: "matched", role: roles[0]! };
       }
       if (this.fullRecomputePass) {
         const cursorKey = `${agentId}\0${messageId}\0${textFingerprint(text)}`;
         const cursor = this.consumedAssistantByKey.get(cursorKey) ?? 0;
         if (cursor < exact.length) {
           this.consumedAssistantByKey.set(cursorKey, cursor + 1);
-          return {
-            status: "matched",
-            role: exact[cursor]!.role,
-            segmentKey: exact[cursor]!.segmentKey,
-          };
+          return { status: "matched", role: exact[cursor]!.role };
         }
       }
     }

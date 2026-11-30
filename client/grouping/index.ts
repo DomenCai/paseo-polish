@@ -15,6 +15,7 @@ import {
 import { clearGroupingMemory } from "./expansion";
 import { isAgentMessagePrompt } from "./model";
 import { ReplicaManager, setActiveReplicaManager } from "./replica";
+import { textFingerprint } from "./summary";
 import type { ItemRole } from "./types";
 
 const RECOMPUTE_THROTTLE_MS = 80;
@@ -103,117 +104,57 @@ export function installGrouping(client: PluginClientContext): () => void {
   let installed = false;
   let generation: "a" | "b" = "a";
   let recomputeTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingStructuralRecompute = false;
   let manager: ReplicaManager | null = null;
   let rendererCleanups: Array<() => void> = [];
   let transformerCleanups: Array<() => void> = [];
+  // 跨代去重：同一个可疑 item 对象（以及在无外部结构变化期间的同一可疑签名）只触发一次整代重建，杜绝循环重算。
+  let recomputeTriggeredItems = new WeakSet<object>();
+  const suspiciousRecomputeSignatures = new Set<string>();
 
-  const registerTransformers = () => {
+  const ensureRecomputeTimer = () => {
+    if (!installed || recomputeTimer !== null) return;
+    recomputeTimer = setTimeout(() => {
+      recomputeTimer = null;
+      const clearSuspicious = pendingStructuralRecompute;
+      pendingStructuralRecompute = false;
+      registerTransformers(clearSuspicious);
+    }, RECOMPUTE_THROTTLE_MS);
+  };
+
+  const scheduleStructuralRecompute = () => {
+    if (!installed) return;
+    pendingStructuralRecompute = true;
+    ensureRecomputeTimer();
+  };
+
+  const triggerSuspiciousRecompute = (item: object, signature: string) => {
+    if (!installed) return;
+    if (recomputeTriggeredItems.has(item) || suspiciousRecomputeSignatures.has(signature)) return;
+    recomputeTriggeredItems.add(item);
+    suspiciousRecomputeSignatures.add(signature);
+    ensureRecomputeTimer();
+  };
+
+  const registerTransformers = (clearSuspicious = false) => {
     const prefs = getPreferences();
     const currentManager = manager;
     if (!installed || !currentManager) return;
 
+    if (clearSuspicious) {
+      suspiciousRecomputeSignatures.clear();
+    }
+
     currentManager.beginFullRecomputePass();
 
-    // 裁定 3 + 同源行撤回门禁（覆盖 tool_call / reasoning / assistant_message）：
-    // - 容器头校验通过返回插件行时记入 displayedContainers，并记录源行身份；
+    // 裁定 3 + 裁定 4（不做单个撤回，可疑就整代重建）：
+    // - 本代容器头登记集合代内只增不减，仅在新一代开始时清空重建；
     // - 成员只有所属容器在本代 displayedContainers 中时才返回 []，否则返回 undefined 保留原生；
-    // - 只有当当前条目与某个已登记容器头判定为“同一源行”且不再校验为该头时，才撤回那一个头并安排重算；
-    //   其余情况（别的回复段、无关流式/完成态思考、从未登记过的失配）一律不动登记、不触发重算。
+    // - 出现可疑失效信号时，只安排一次节流整代重建（按 WeakSet + 签名去重），不删除当前代内的任何已登记头。
     const displayedContainers = new Set<string>();
-    const toolHeadsByCallId = new Map<string, string>();
-    const assistantHeadsByMessageId = new Map<
-      string,
-      Map<string, { token: string; text: string }>
-    >();
-    const reasoningHeads = new Map<string, string>();
-
-    const recordToolHead = (callId: string, token: string) => {
-      const prev = toolHeadsByCallId.get(callId);
-      if (prev && prev !== token && displayedContainers.delete(prev)) {
-        scheduleRecompute();
-      }
-      toolHeadsByCallId.set(callId, token);
-      displayedContainers.add(token);
-    };
-
-    const revokeToolHead = (callId: string) => {
-      const prev = toolHeadsByCallId.get(callId);
-      if (!prev) return;
-      toolHeadsByCallId.delete(callId);
-      if (displayedContainers.delete(prev)) {
-        scheduleRecompute();
-      }
-    };
-
-    const recordAssistantHead = (
-      messageId: string,
-      segmentKey: string,
-      text: string,
-      token: string,
-    ) => {
-      let bySegment = assistantHeadsByMessageId.get(messageId);
-      if (!bySegment) {
-        bySegment = new Map();
-        assistantHeadsByMessageId.set(messageId, bySegment);
-      }
-      const prev = bySegment.get(segmentKey);
-      if (prev && prev.token !== token && displayedContainers.delete(prev.token)) {
-        scheduleRecompute();
-      }
-      bySegment.set(segmentKey, { token, text });
-      displayedContainers.add(token);
-    };
-
-    const revokeAssistantSegmentHead = (messageId: string, segmentKey: string) => {
-      const bySegment = assistantHeadsByMessageId.get(messageId);
-      if (!bySegment) return;
-      const prev = bySegment.get(segmentKey);
-      if (!prev) return;
-      bySegment.delete(segmentKey);
-      if (bySegment.size === 0) assistantHeadsByMessageId.delete(messageId);
-      if (displayedContainers.delete(prev.token)) {
-        scheduleRecompute();
-      }
-    };
-
-    const revokeAssistantHeadsBySameSegment = (messageId: string, text: string) => {
-      const bySegment = assistantHeadsByMessageId.get(messageId);
-      if (!bySegment) return;
-      let revoked = false;
-      for (const [segmentKey, entry] of [...bySegment.entries()]) {
-        if (text === entry.text || (entry.text.length > 0 && text.startsWith(entry.text))) {
-          bySegment.delete(segmentKey);
-          if (displayedContainers.delete(entry.token)) revoked = true;
-        }
-      }
-      if (bySegment.size === 0) assistantHeadsByMessageId.delete(messageId);
-      if (revoked) {
-        scheduleRecompute();
-      }
-    };
-
-    const recordReasoningHead = (token: string, text: string) => {
-      reasoningHeads.set(token, text);
-      displayedContainers.add(token);
-    };
-
-    const revokeReasoningHeadsByStrictPrefix = (text: string) => {
-      if (!text) return;
-      let revoked = false;
-      for (const [token, recordedText] of [...reasoningHeads.entries()]) {
-        if (
-          recordedText.length > 0 &&
-          text.length > recordedText.length &&
-          text.startsWith(recordedText)
-        ) {
-          reasoningHeads.delete(token);
-          if (displayedContainers.delete(token)) revoked = true;
-        }
-      }
-      if (revoked) {
-        scheduleRecompute();
-      }
-    };
+    const displayedToolHeads = new Map<string, string>();
+    const displayedAssistantMessageIds = new Set<string>();
+    const displayedReasoningTexts = new Set<string>();
 
     const renderNonHeadRole = (role: ItemRole): PluginTimelineTransformResult | undefined => {
       if (role.kind === "hidden") {
@@ -238,14 +179,24 @@ export function installGrouping(client: PluginClientContext): () => void {
           const role = currentManager.lookupToolCall(item);
           if (role) {
             if (isContainerHeadRole(role)) {
-              recordToolHead(item.callId, containerToken(role.agentId, role.key));
+              const token = containerToken(role.agentId, role.key);
+              const prevToken = displayedToolHeads.get(item.callId);
+              if (prevToken !== undefined && prevToken !== token) {
+                triggerSuspiciousRecompute(item, `t:${item.callId}:${token}`);
+              }
+              displayedToolHeads.set(item.callId, token);
+              displayedContainers.add(token);
               return roleToResult(role);
             }
-            revokeToolHead(item.callId);
+            if (displayedToolHeads.has(item.callId)) {
+              triggerSuspiciousRecompute(item, `t:${item.callId}:${role.kind}`);
+            }
             return renderNonHeadRole(role);
           }
 
-          revokeToolHead(item.callId);
+          if (displayedToolHeads.has(item.callId)) {
+            triggerSuspiciousRecompute(item, `t:${item.callId}:fallback`);
+          }
 
           // 仅对未建副本的 tool_call 输出降级插件行，供 renderer 拿到 agentId 初始化副本。
           const activePrefs = getPreferences();
@@ -288,19 +239,32 @@ export function installGrouping(client: PluginClientContext): () => void {
         id: `polish-grouping-reasoning-${suffix}`,
         query: { itemType: "reasoning" },
         transform({ item, phase }) {
-          // 裁定 1：流式思考交回 Paseo 原生；仅当它是某个已登记思考头的严格前缀扩展时才撤回该头。
+          // 裁定 1：流式思考交回 Paseo 原生；仅当文本与本代某个已登记思考头完全相等（ready→loading）时触发整代重建。
           if (phase === "streaming") {
-            revokeReasoningHeadsByStrictPrefix(item.text);
+            if (displayedReasoningTexts.has(item.text)) {
+              triggerSuspiciousRecompute(
+                item,
+                `r:s:${textFingerprint(item.text)}:${item.text.length}`,
+              );
+            }
             return undefined;
           }
-          // 完成态空白思考与未命中思考统一返回 undefined 交给原生；若为已登记思考头的严格前缀扩展则撤回该头。
-          const role = item.text.trim() ? currentManager.lookupReasoning(item.text) : null;
+          // 完成态空白思考直接交给原生。
+          if (!item.text.trim()) return undefined;
+          const role = currentManager.lookupReasoning(item.text);
           if (!role) {
-            revokeReasoningHeadsByStrictPrefix(item.text);
+            // 可疑事件 1：完成态思考未精确命中，且本代已登记过至少一个思考类容器头。
+            if (displayedReasoningTexts.size > 0) {
+              triggerSuspiciousRecompute(
+                item,
+                `r:c:${textFingerprint(item.text)}:${item.text.length}`,
+              );
+            }
             return undefined;
           }
           if (isContainerHeadRole(role)) {
-            recordReasoningHead(containerToken(role.agentId, role.key), item.text);
+            displayedContainers.add(containerToken(role.agentId, role.key));
+            displayedReasoningTexts.add(item.text);
             return roleToResult(role);
           }
           return renderNonHeadRole(role);
@@ -316,26 +280,30 @@ export function installGrouping(client: PluginClientContext): () => void {
           query: { itemType: "assistant_message" },
           transform({ item, phase }) {
             if (phase === "streaming" || !item.messageId) {
-              if (item.messageId) revokeAssistantHeadsBySameSegment(item.messageId, item.text);
+              if (item.messageId && displayedAssistantMessageIds.has(item.messageId)) {
+                triggerSuspiciousRecompute(
+                  item,
+                  `a:s:${item.messageId}:${textFingerprint(item.text)}:${item.text.length}`,
+                );
+              }
               return undefined;
             }
             const result = currentManager.lookupAssistantMessage(item.messageId, item.text);
             if (result.status === "matched") {
               if (isContainerHeadRole(result.role)) {
-                recordAssistantHead(
-                  item.messageId,
-                  result.segmentKey,
-                  item.text,
-                  containerToken(result.role.agentId, result.role.key),
-                );
+                displayedContainers.add(containerToken(result.role.agentId, result.role.key));
+                displayedAssistantMessageIds.add(item.messageId);
                 return roleToResult(result.role);
               }
-              // 精确命中别的段时只检查自身段键，不撤回同 messageId 的其他有效回复段。
-              revokeAssistantSegmentHead(item.messageId, result.segmentKey);
               return renderNonHeadRole(result.role);
             }
-            // 未命中或失配时只撤回同 messageId 且同段（相等或前缀增长）的已登记头。
-            revokeAssistantHeadsBySameSegment(item.messageId, item.text);
+            // 可疑事件 2：完成态回复未精确命中，且本代已登记过同 messageId 的容器头。
+            if (displayedAssistantMessageIds.has(item.messageId)) {
+              triggerSuspiciousRecompute(
+                item,
+                `a:c:${item.messageId}:${textFingerprint(item.text)}:${item.text.length}`,
+              );
+            }
             return undefined;
           },
         }),
@@ -347,18 +315,13 @@ export function installGrouping(client: PluginClientContext): () => void {
     for (const cleanup of previous) cleanup();
   };
 
-  const scheduleRecompute = () => {
-    if (!installed || recomputeTimer !== null) return;
-    recomputeTimer = setTimeout(() => {
-      recomputeTimer = null;
-      registerTransformers();
-    }, RECOMPUTE_THROTTLE_MS);
-  };
-
   const mount = () => {
     if (installed) return;
     installed = true;
-    manager = new ReplicaManager(client, scheduleRecompute);
+    recomputeTriggeredItems = new WeakSet();
+    suspiciousRecomputeSignatures.clear();
+    pendingStructuralRecompute = false;
+    manager = new ReplicaManager(client, scheduleStructuralRecompute);
     setActiveReplicaManager(manager);
 
     rendererCleanups = [
@@ -388,12 +351,13 @@ export function installGrouping(client: PluginClientContext): () => void {
       }),
     ];
 
-    registerTransformers();
+    registerTransformers(true);
   };
 
   const unmount = () => {
     if (!installed) return;
     installed = false;
+    pendingStructuralRecompute = false;
     if (recomputeTimer !== null) {
       clearTimeout(recomputeTimer);
       recomputeTimer = null;
@@ -405,6 +369,8 @@ export function installGrouping(client: PluginClientContext): () => void {
     manager?.disposeAll();
     manager = null;
     setActiveReplicaManager(null);
+    recomputeTriggeredItems = new WeakSet();
+    suspiciousRecomputeSignatures.clear();
   };
 
   const syncWithPreferences = () => {
@@ -435,13 +401,14 @@ export function installGrouping(client: PluginClientContext): () => void {
         surfaceFailures: next.surfaceFailures,
       });
       if (next.turnFold !== prev.turnFold) {
+        pendingStructuralRecompute = false;
         if (recomputeTimer !== null) {
           clearTimeout(recomputeTimer);
           recomputeTimer = null;
         }
-        registerTransformers();
+        registerTransformers(true);
       } else {
-        scheduleRecompute();
+        scheduleStructuralRecompute();
       }
     }
   });
