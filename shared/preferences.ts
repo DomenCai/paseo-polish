@@ -24,6 +24,11 @@ export const preferencesSchema = z.object({
   style: z.enum(["compact", "comfortable", "notes", "custom"]).default("compact"),
   /** 自定义排版的值。第一次选「自定义」时用当时预设的值填上，之后在预设之间切换也保留。 */
   customStyle: styleOptionsSchema.optional(),
+  /**
+   * 回复强调色：链接、笔记风格的标题渐变、引用块竖线和表头。theme = 跟随 设置 → 外观；其余是插件预设色，
+   * 按主机保存，所有设备看同一台主机时一致。只在笔记、自定义风格下可选，紧凑和舒展始终跟随外观。
+   */
+  replyAccent: z.enum(["theme", "blue", "cyan", "green", "purple", "orange", "pink"]).default("theme"),
   /** 桌面/网页 CSS 修饰层的总开关；iOS/Android 上本来就不生效。 */
   cssLayer: z.boolean().default(true),
   /** 代码块与工具输出是否自动换行；false = 不换行、横向滚动。代码块部分由 CSS 层实现，工具输出部分只在插件分组下生效。 */

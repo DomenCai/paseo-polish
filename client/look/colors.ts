@@ -1,4 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
+import type { Preferences } from "../../shared/preferences";
 
 /** 解析 `#rgb` / `#rrggbb` / `rgb()` / `rgba()`，返回 0–1 的通道值与透明度；无法解析返回 null。 */
 export function parseRgbChannels(color: string): [number, number, number, number] | null {
@@ -65,4 +66,23 @@ export function workRowColors(theme: PluginTheme): WorkRowColors {
     hairline: dark ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.08)",
     hoverFill: dark ? "rgba(255, 255, 255, 0.045)" : "rgba(0, 0, 0, 0.035)",
   };
+}
+
+export type ReplyAccent = Preferences["replyAccent"];
+
+/**
+ * 回复强调色的预设，暗色值在 #09090b / #202020 / #282c34 上、亮色值在白底与暖纸底上对比度都不低于 4.5:1。
+ */
+export const REPLY_ACCENT_PRESETS: Record<Exclude<ReplyAccent, "theme">, Record<"dark" | "light", string>> = {
+  blue: { dark: "#7aa2f7", light: "#2a62c9" },
+  cyan: { dark: "#4fc1d1", light: "#0b7285" },
+  green: { dark: "#6fcf97", light: "#1f7a4a" },
+  purple: { dark: "#b39df5", light: "#6a48cf" },
+  orange: { dark: "#ec9a76", light: "#b04826" },
+  pink: { dark: "#ef8fb6", light: "#b4306b" },
+};
+
+/** 实际生效的回复强调色：紧凑、舒展始终跟随外观，笔记和自定义按用户选择。 */
+export function effectiveReplyAccent(prefs: Pick<Preferences, "style" | "replyAccent">): ReplyAccent {
+  return prefs.style === "notes" || prefs.style === "custom" ? prefs.replyAccent : "theme";
 }

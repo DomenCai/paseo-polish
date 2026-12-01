@@ -126,9 +126,20 @@ const en = {
     },
     markdown: {
       label: "Markdown style",
-      hint: "Notes: colored headings, accent blockquotes, striped tables, bold inline code",
+      hint: "Notes: accent-gradient headings, accent blockquotes, striped tables, bold inline code",
       plain: "Plain",
       notes: "Notes",
+    },
+    replyAccent: {
+      label: "Reply accent color",
+      hint: "Links, heading gradient, blockquote bars and table headers in replies (desktop and web). Follow Appearance uses the color from Settings → Appearance, which each device picks for itself; a fixed color is saved on the host and looks the same on every device. Compact and Comfortable always follow Appearance",
+      theme: "Follow Appearance",
+      blue: "Blue",
+      cyan: "Cyan",
+      green: "Green",
+      purple: "Purple",
+      orange: "Orange",
+      pink: "Pink",
     },
     wrapLines: {
       label: "Wrap long lines",
@@ -286,9 +297,20 @@ const zhCN = {
     },
     markdown: {
       label: "Markdown 样式",
-      hint: "笔记：彩色标题、强调色引用块、斑马纹表格、加粗行内代码",
+      hint: "笔记：强调色渐变标题、强调色引用块、斑马纹表格、加粗行内代码",
       plain: "简约",
       notes: "笔记",
+    },
+    replyAccent: {
+      label: "回复强调色",
+      hint: "回复里的链接、标题渐变、引用块竖线和表头（桌面和网页）。跟随外观取 设置 → 外观 的颜色，外观是每台设备各自选的；选固定颜色则保存在主机上，所有设备看到的一样。紧凑和舒展始终跟随外观",
+      theme: "跟随外观",
+      blue: "蓝",
+      cyan: "青",
+      green: "绿",
+      purple: "紫",
+      orange: "橙",
+      pink: "粉",
     },
     wrapLines: {
       label: "长行自动换行",

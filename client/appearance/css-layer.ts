@@ -1,5 +1,5 @@
 import type { Preferences } from "../../shared/preferences";
-import { isDarkColor } from "../look/colors";
+import { effectiveReplyAccent, isDarkColor, REPLY_ACCENT_PRESETS, type ReplyAccent } from "../look/colors";
 import { currentStyleOptions, styleTokens, type StyleTokens } from "../look/tokens";
 
 const STYLE_ID = "polish-css";
@@ -83,36 +83,28 @@ const HEADING_SIZES = [19, 17, 16, 15, 15, 15] as const;
 const tableCell = `:is(th, td, [data-paseo-markdown-tag="th"], [data-paseo-markdown-tag="td"])`;
 
 /**
- * Blue Topaz 标题色（取自 Obsidian 主题 Blue Topaz，MIT，Copyright (c) 2020 whyt-byte）。
- * 原主题六级彩虹色去掉第一级，整体上移一级：H1 用原 H2 色，依次类推，H5、H6 同用原 H6 色。
- * 标题不加底色。亮色原主题从 hsl(216 88% 26%) 渐变到 hsl(209 65% 72%)，后几级在白底上不到 4.5:1，
- * 这里把亮度终点收到 37%，白底与暖纸米白底上六级都不低于 4.5:1。
+ * 笔记风格的标题色：回复强调色往正文色渐变，h1 最浓，逐级更接近正文，H5、H6 同色。
+ * 取代原先写死的 Blue Topaz 彩虹色，那组颜色和外观强调色、链接色互相打架。
+ * 两端都是可读的文字色，混合后的对比度不低于两者中较低的一端。
  */
-const BLUE_TOPAZ_HEADINGS: Record<Scheme, readonly string[]> = {
-  dark: ["118 42% 49%", "180 53% 48%", "216 69% 68%", "258 79% 77%", "290 85% 81%", "290 85% 81%"],
-  light: ["215 84% 29%", "214 80% 31%", "212 76% 33%", "211 72% 35%", "209 68% 37%", "209 68% 37%"],
-};
+const HEADING_ACCENT_MIX = [100, 85, 70, 58, 46, 46] as const;
 
-/** 笔记式 Markdown 排版（取自 Blue Topaz）：彩色标题、强调色引用块、带表头底色的斑马表格、半透明代码底、加粗行内代码。 */
+/** 笔记式 Markdown 排版（取自 Blue Topaz）：强调色渐变标题、强调色引用块、带表头底色的斑马表格、半透明代码底、加粗行内代码。 */
 function notesMarkdown(t: StyleTokens): string {
-  const headings = (["dark", "light"] as const)
-    .flatMap((scheme) =>
-      BLUE_TOPAZ_HEADINGS[scheme].map(
-        (hsl, index) => `
-html[${SCHEME_ATTR}="${scheme}"] ${MD} ${mdTag(`h${index + 1}`)} {
-  color: hsl(${hsl}) !important;
+  const headings = HEADING_ACCENT_MIX.map(
+    (percent, index) => `
+${MD} ${mdTag(`h${index + 1}`)} {
+  color: color-mix(in oklab, var(--polish-accent) ${percent}%, var(--colors-foreground)) !important;
 }`,
-      ),
-    )
-    .join("\n");
+  ).join("\n");
 
   return `
 ${headings}
 
 ${MD} ${mdTag("blockquote")} {
-  border-left: 5px solid var(--colors-accent, #2d82cd) !important;
+  border-left: 5px solid var(--polish-accent) !important;
   border-radius: 0 ${t.controlRadius}px ${t.controlRadius}px 0 !important;
-  background-color: color-mix(in srgb, var(--colors-accent, #2d82cd) 8%, transparent) !important;
+  background-color: color-mix(in srgb, var(--polish-accent) 8%, transparent) !important;
 }
 
 ${MD} ${mdTag("table")} {
@@ -128,7 +120,7 @@ ${MD} :is(td, [data-paseo-markdown-tag="td"]) {
 }
 
 ${MD} :is(th, [data-paseo-markdown-tag="th"]) {
-  background-color: color-mix(in srgb, var(--colors-accent, #2d82cd) 10%, transparent) !important;
+  background-color: color-mix(in srgb, var(--polish-accent) 10%, transparent) !important;
 }
 
 ${MD} :is(${["tbody", "table"].map(mdTag).join(", ")}) > ${mdTag("tr")}:nth-child(odd):not(:has(th, [data-paseo-markdown-tag="th"])) {
@@ -153,7 +145,12 @@ ${MD} :is(code, [data-paseo-markdown-tag="code"]):not([data-paseo-markdown-tag="
 `;
 }
 
-function buildCss(t: StyleTokens, wrapLines: boolean): string {
+/** 回复强调色的 CSS 值：跟随外观时取宿主链接用的 accentBright（插件主题里等于 accent）。 */
+function accentValue(accent: ReplyAccent, scheme: Scheme): string {
+  return accent === "theme" ? "var(--colors-accent-bright, var(--colors-accent))" : REPLY_ACCENT_PRESETS[accent][scheme];
+}
+
+function buildCss(t: StyleTokens, wrapLines: boolean, accent: ReplyAccent): string {
   // 输入框：核对 ComposerDock 源码后确认桌面端输入栏与消息列表垂直并排，消息不从下方滚过，故不加毛玻璃。
   // 不用分隔线时（舒展）靠更柔和的大阴影和留白区分，气泡也不描边。
   const soft = !t.dividers;
@@ -223,6 +220,7 @@ ${MD} :is(${["tbody", "table"].map(mdTag).join(", ")}) > ${mdTag("tr")}:last-chi
 /* Polish 桌面样式层。仅使用装饰属性与 data-testid/data-* 选择器。 */
 
 html[${SCHEME_ATTR}="dark"] {
+  --polish-accent: ${accentValue(accent, "dark")};
   --polish-border-subtle: rgb(255 255 255 / 8%);
   --polish-border-focus: rgb(255 255 255 / 16%);
   --polish-row-hover: rgb(255 255 255 / 4.5%);
@@ -242,6 +240,7 @@ html[${SCHEME_ATTR}="dark"] {
 }
 
 html[${SCHEME_ATTR}="light"] {
+  --polish-accent: ${accentValue(accent, "light")};
   --polish-border-subtle: rgb(0 0 0 / 8%);
   --polish-border-focus: rgb(0 0 0 / 16%);
   --polish-row-hover: rgb(0 0 0 / 3.5%);
@@ -317,8 +316,21 @@ ${wrapLines ? "" : `/* 4a. 代码块不换行、横向滚动（设置「长行�
   overflow-x: auto !important;
 }
 `}
-/* 4b. 文件链接小标签：透明底 + 细边框，不改文字色，对比度与原链接一致。
-   padding 用 em 以随字号缩放，与行内代码同理，不进 tokens。 */
+/* 4b. 链接用回复强调色。文件链接一屏常有几十个，文字比网页链接弱一档（强调色混入正文色），悬停时恢复完整强调色。
+   颜色同时写到子元素上，盖过宿主写在内层文字上的链接色。 */
+${MD} a, ${MD} a * {
+  color: var(--polish-accent) !important;
+}
+
+${fileLink}, ${fileLink} * {
+  color: color-mix(in oklab, var(--polish-accent) 55%, var(--colors-foreground)) !important;
+}
+
+${fileLink}:hover, ${fileLink}:hover * {
+  color: var(--polish-accent) !important;
+}
+
+/* 文件链接小标签：透明底 + 细边框，padding 用 em 以随字号缩放，与行内代码同理，不进 tokens。 */
 ${fileLink} {
   border-radius: ${t.inlineRadius}px !important;
   border: 1px solid var(--polish-file-link-border) !important;
@@ -453,7 +465,7 @@ div:has(> [data-testid="left-sidebar-resize-handle"]) {
 }
 
 export interface CssLayerController {
-  sync(prefs: Pick<Preferences, "style" | "customStyle" | "cssLayer" | "wrapLines">): void;
+  sync(prefs: Pick<Preferences, "style" | "customStyle" | "cssLayer" | "wrapLines" | "replyAccent">): void;
   dispose(): void;
 }
 
@@ -544,7 +556,7 @@ export function createCssLayer(): CssLayerController {
         style.id = STYLE_ID;
         doc.head.appendChild(style);
       }
-      style.textContent = buildCss(styleTokens(currentStyleOptions(prefs)), prefs.wrapLines);
+      style.textContent = buildCss(styleTokens(currentStyleOptions(prefs)), prefs.wrapLines, effectiveReplyAccent(prefs));
     },
     dispose() {
       active = false;

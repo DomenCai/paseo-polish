@@ -8,9 +8,11 @@ import {
 } from "@getpaseo/plugin/client/ui";
 import { Text } from "react-native";
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { preferences, type Preferences, type StyleOptions } from "../../shared/preferences";
+import { preferences, preferencesSchema, type Preferences, type StyleOptions } from "../../shared/preferences";
 import { messages } from "../i18n";
 import { currentStyleOptions } from "../look/tokens";
+
+const REPLY_ACCENTS = preferencesSchema.shape.replyAccent.unwrap().options;
 
 // 选项命名见 docs/design.md「设置项」：界面上不出现 T3 / Claude / Codex / Blue Topaz 这些产品名。
 
@@ -97,6 +99,15 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
                 onValueChange={(markdown) => updateCustom({ markdown: markdown as StyleOptions["markdown"] })}
               />
             </>
+          ) : null}
+          {values.style === "notes" || values.style === "custom" ? (
+            <SettingsSelect
+              label={t("settings.replyAccent.label")}
+              hint={t("settings.replyAccent.hint")}
+              value={values.replyAccent}
+              options={REPLY_ACCENTS.map((accent) => ({ label: t(`settings.replyAccent.${accent}`), value: accent }))}
+              onValueChange={(replyAccent) => update({ replyAccent: replyAccent as Preferences["replyAccent"] })}
+            />
           ) : null}
           <SettingsSwitch
             label={t("settings.wrapLines.label")}
