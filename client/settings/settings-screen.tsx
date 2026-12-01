@@ -3,16 +3,17 @@ import {
   SettingsCard,
   SettingsRow,
   SettingsSection,
+  SettingsInput,
   SettingsSelect,
   SettingsSwitch,
 } from "@getpaseo/plugin/client/ui";
+import { useState } from "react";
 import { Text } from "react-native";
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { preferences, preferencesSchema, type Preferences, type StyleOptions } from "../../shared/preferences";
+import { HEX_COLOR, preferences, type Preferences, type StyleOptions } from "../../shared/preferences";
 import { messages } from "../i18n";
 import { currentStyleOptions } from "../look/tokens";
-
-const REPLY_ACCENTS = preferencesSchema.shape.replyAccent.unwrap().options;
+import { AccentSwatches } from "./accent-swatches";
 
 // 选项命名见 docs/design.md「设置项」：界面上不出现 T3 / Claude / Codex / Blue Topaz 这些产品名。
 
@@ -101,13 +102,20 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
             </>
           ) : null}
           {values.style === "notes" || values.style === "custom" ? (
-            <SettingsSelect
-              label={t("settings.replyAccent.label")}
-              hint={t("settings.replyAccent.hint")}
-              value={values.replyAccent}
-              options={REPLY_ACCENTS.map((accent) => ({ label: t(`settings.replyAccent.${accent}`), value: accent }))}
-              onValueChange={(replyAccent) => update({ replyAccent: replyAccent as Preferences["replyAccent"] })}
-            />
+            <>
+              <SettingsRow label={t("settings.replyAccent.label")} hint={t("settings.replyAccent.hint")}>
+                <AccentSwatches
+                  theme={theme}
+                  value={values.replyAccent}
+                  customAccent={values.customAccent}
+                  labelOf={(accent) => t(`settings.replyAccent.${accent}`)}
+                  onChange={(replyAccent) => update({ replyAccent })}
+                />
+              </SettingsRow>
+              {values.replyAccent === "custom" ? (
+                <CustomAccentInput value={values.customAccent} onChange={(customAccent) => update({ customAccent })} />
+              ) : null}
+            </>
           ) : null}
           <SettingsSwitch
             label={t("settings.wrapLines.label")}
@@ -181,5 +189,27 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
         </SettingsCard>
       </SettingsSection>
     </>
+  );
+}
+
+/** 自定义强调色输入：可省略 #，合法时立即保存，不合法时提示且不保存。 */
+function CustomAccentInput({ value, onChange }: { value: string; onChange(value: string): void }) {
+  const { t } = useTranslation(messages);
+  const [invalid, setInvalid] = useState(false);
+  return (
+    <SettingsInput
+      label={t("settings.customAccent.label")}
+      hint={t("settings.customAccent.hint")}
+      error={invalid ? t("settings.customAccent.invalid") : null}
+      initialValue={value}
+      placeholder="#7aa2f7"
+      onChangeText={(text) => {
+        const trimmed = text.trim();
+        const hex = trimmed.startsWith("#") ? trimmed : `#${trimmed}`;
+        const valid = HEX_COLOR.test(hex);
+        setInvalid(!valid && trimmed !== "");
+        if (valid) onChange(hex.toLowerCase());
+      }}
+    />
   );
 }

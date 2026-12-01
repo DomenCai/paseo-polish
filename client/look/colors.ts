@@ -68,21 +68,25 @@ export function workRowColors(theme: PluginTheme): WorkRowColors {
   };
 }
 
-export type ReplyAccent = Preferences["replyAccent"];
-
 /**
  * 回复强调色的预设，暗色值在 #09090b / #202020 / #282c34 上、亮色值在白底与暖纸底上对比度都不低于 4.5:1。
  */
-export const REPLY_ACCENT_PRESETS: Record<Exclude<ReplyAccent, "theme">, Record<"dark" | "light", string>> = {
+export const REPLY_ACCENT_PRESETS = {
   blue: { dark: "#7aa2f7", light: "#2a62c9" },
   cyan: { dark: "#4fc1d1", light: "#0b7285" },
   green: { dark: "#6fcf97", light: "#1f7a4a" },
   purple: { dark: "#b39df5", light: "#6a48cf" },
   orange: { dark: "#ec9a76", light: "#b04826" },
   pink: { dark: "#ef8fb6", light: "#b4306b" },
-};
+} as const satisfies Record<Exclude<Preferences["replyAccent"], "theme" | "custom">, Record<"dark" | "light", string>>;
 
-/** 实际生效的回复强调色：紧凑、舒展始终跟随外观，笔记和自定义按用户选择。 */
-export function effectiveReplyAccent(prefs: Pick<Preferences, "style" | "replyAccent">): ReplyAccent {
-  return prefs.style === "notes" || prefs.style === "custom" ? prefs.replyAccent : "theme";
+/** 回复强调色在某个明暗下的取值；null 表示跟随外观。紧凑、舒展始终跟随外观。 */
+export function replyAccentColor(
+  prefs: Pick<Preferences, "style" | "replyAccent" | "customAccent">,
+  scheme: "dark" | "light",
+): string | null {
+  if (prefs.style !== "notes" && prefs.style !== "custom") return null;
+  if (prefs.replyAccent === "theme") return null;
+  if (prefs.replyAccent === "custom") return prefs.customAccent;
+  return REPLY_ACCENT_PRESETS[prefs.replyAccent][scheme];
 }

@@ -132,7 +132,7 @@ const en = {
     },
     replyAccent: {
       label: "Reply accent color",
-      hint: "Links, heading gradient, blockquote bars and table headers in replies (desktop and web). Follow Appearance uses the color from Settings → Appearance, which each device picks for itself; a fixed color is saved on the host and looks the same on every device. Compact and Comfortable always follow Appearance",
+      hint: "Links, heading gradient, blockquote bars and table headers in replies (desktop and web). The first circle follows Settings → Appearance, which each device picks for itself; the others are fixed colors saved on the host that look the same on every device, and the last one is your own hex color. Compact and Comfortable always follow Appearance",
       theme: "Follow Appearance",
       blue: "Blue",
       cyan: "Cyan",
@@ -140,6 +140,12 @@ const en = {
       purple: "Purple",
       orange: "Orange",
       pink: "Pink",
+      custom: "Custom",
+    },
+    customAccent: {
+      label: "Custom color",
+      hint: "Hex such as #EFEFEF; the # is optional. One value is used for both light and dark appearances, so check it stays readable",
+      invalid: "Enter a hex color like #EFEFEF or #EEE",
     },
     wrapLines: {
       label: "Wrap long lines",
@@ -303,7 +309,7 @@ const zhCN = {
     },
     replyAccent: {
       label: "回复强调色",
-      hint: "回复里的链接、标题渐变、引用块竖线和表头（桌面和网页）。跟随外观取 设置 → 外观 的颜色，外观是每台设备各自选的；选固定颜色则保存在主机上，所有设备看到的一样。紧凑和舒展始终跟随外观",
+      hint: "回复里的链接、标题渐变、引用块竖线和表头（桌面和网页）。第一个圆跟随 设置 → 外观，外观是每台设备各自选的；其余是固定颜色，保存在主机上，所有设备看到的一样，最后一个 # 是自填的十六进制颜色。紧凑和舒展始终跟随外观",
       theme: "跟随外观",
       blue: "蓝",
       cyan: "青",
@@ -311,6 +317,12 @@ const zhCN = {
       purple: "紫",
       orange: "橙",
       pink: "粉",
+      custom: "自定义",
+    },
+    customAccent: {
+      label: "自定义颜色",
+      hint: "十六进制，如 #EFEFEF，# 可省略。亮色和暗色外观共用这一个值，注意两种底色上都要看得清",
+      invalid: "请输入十六进制颜色，如 #EFEFEF 或 #EEE",
     },
     wrapLines: {
       label: "长行自动换行",

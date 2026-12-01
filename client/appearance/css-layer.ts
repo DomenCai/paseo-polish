@@ -1,5 +1,5 @@
 import type { Preferences } from "../../shared/preferences";
-import { effectiveReplyAccent, isDarkColor, REPLY_ACCENT_PRESETS, type ReplyAccent } from "../look/colors";
+import { isDarkColor, replyAccentColor } from "../look/colors";
 import { currentStyleOptions, styleTokens, type StyleTokens } from "../look/tokens";
 
 const STYLE_ID = "polish-css";
@@ -145,12 +145,10 @@ ${MD} :is(code, [data-paseo-markdown-tag="code"]):not([data-paseo-markdown-tag="
 `;
 }
 
-/** 回复强调色的 CSS 值：跟随外观时取宿主链接用的 accentBright（插件主题里等于 accent）。 */
-function accentValue(accent: ReplyAccent, scheme: Scheme): string {
-  return accent === "theme" ? "var(--colors-accent-bright, var(--colors-accent))" : REPLY_ACCENT_PRESETS[accent][scheme];
-}
+/** 跟随外观时的回复强调色：宿主链接用的 accentBright（插件主题里等于 accent）。 */
+const THEME_ACCENT = "var(--colors-accent-bright, var(--colors-accent))";
 
-function buildCss(t: StyleTokens, wrapLines: boolean, accent: ReplyAccent): string {
+function buildCss(t: StyleTokens, wrapLines: boolean, accent: Record<Scheme, string>): string {
   // 输入框：核对 ComposerDock 源码后确认桌面端输入栏与消息列表垂直并排，消息不从下方滚过，故不加毛玻璃。
   // 不用分隔线时（舒展）靠更柔和的大阴影和留白区分，气泡也不描边。
   const soft = !t.dividers;
@@ -222,7 +220,7 @@ ${MD} :is(${["tbody", "table"].map(mdTag).join(", ")}) > ${mdTag("tr")}:last-chi
 /* Polish 桌面样式层。仅使用装饰属性与 data-testid/data-* 选择器。 */
 
 html[${SCHEME_ATTR}="dark"] {
-  --polish-accent: ${accentValue(accent, "dark")};
+  --polish-accent: ${accent.dark};
   --polish-border-subtle: rgb(255 255 255 / 8%);
   --polish-border-focus: rgb(255 255 255 / 16%);
   --polish-row-hover: rgb(255 255 255 / 4.5%);
@@ -242,7 +240,7 @@ html[${SCHEME_ATTR}="dark"] {
 }
 
 html[${SCHEME_ATTR}="light"] {
-  --polish-accent: ${accentValue(accent, "light")};
+  --polish-accent: ${accent.light};
   --polish-border-subtle: rgb(0 0 0 / 8%);
   --polish-border-focus: rgb(0 0 0 / 16%);
   --polish-row-hover: rgb(0 0 0 / 3.5%);
@@ -468,7 +466,7 @@ div:has(> [data-testid="left-sidebar-resize-handle"]) {
 }
 
 export interface CssLayerController {
-  sync(prefs: Pick<Preferences, "style" | "customStyle" | "cssLayer" | "wrapLines" | "replyAccent">): void;
+  sync(prefs: Pick<Preferences, "style" | "customStyle" | "cssLayer" | "wrapLines" | "replyAccent" | "customAccent">): void;
   dispose(): void;
 }
 
@@ -559,7 +557,10 @@ export function createCssLayer(): CssLayerController {
         style.id = STYLE_ID;
         doc.head.appendChild(style);
       }
-      style.textContent = buildCss(styleTokens(currentStyleOptions(prefs)), prefs.wrapLines, effectiveReplyAccent(prefs));
+      style.textContent = buildCss(styleTokens(currentStyleOptions(prefs)), prefs.wrapLines, {
+        dark: replyAccentColor(prefs, "dark") ?? THEME_ACCENT,
+        light: replyAccentColor(prefs, "light") ?? THEME_ACCENT,
+      });
     },
     dispose() {
       active = false;

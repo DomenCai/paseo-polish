@@ -4,6 +4,9 @@ import { z } from "zod";
 // 插件全部偏好的唯一来源。改字段需同步 docs/design.md「设置项」。
 
 /** 排版风格的五个可调项；三套预设就是这五项的固定组合（见 client/look/tokens.ts）。 */
+/** 十六进制颜色：#rgb 或 #rrggbb。 */
+export const HEX_COLOR = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
+
 export const styleOptionsSchema = z.object({
   /** 回复正文行高：紧凑 1.55 / 标准 1.6 / 宽松 1.68。 */
   lineHeight: z.enum(["tight", "standard", "relaxed"]),
@@ -25,10 +28,12 @@ export const preferencesSchema = z.object({
   /** 自定义排版的值。第一次选「自定义」时用当时预设的值填上，之后在预设之间切换也保留。 */
   customStyle: styleOptionsSchema.optional(),
   /**
-   * 回复强调色：链接、笔记风格的标题渐变、引用块竖线和表头。theme = 跟随 设置 → 外观；其余是插件预设色，
-   * 按主机保存，所有设备看同一台主机时一致。只在笔记、自定义风格下可选，紧凑和舒展始终跟随外观。
+   * 回复强调色：链接、笔记风格的标题渐变、引用块竖线和表头。theme = 跟随 设置 → 外观；预设色和 custom 按主机保存，
+   * 所有设备看同一台主机时一致。只在笔记、自定义风格下可选，紧凑和舒展始终跟随外观。
    */
-  replyAccent: z.enum(["theme", "blue", "cyan", "green", "purple", "orange", "pink"]).default("theme"),
+  replyAccent: z.enum(["theme", "blue", "cyan", "green", "purple", "orange", "pink", "custom"]).default("theme"),
+  /** replyAccent=custom 时的颜色，亮暗外观共用一个值。 */
+  customAccent: z.string().regex(HEX_COLOR).default("#7aa2f7"),
   /** 桌面/网页 CSS 修饰层的总开关；iOS/Android 上本来就不生效。 */
   cssLayer: z.boolean().default(true),
   /** 代码块与工具输出是否自动换行；false = 不换行、横向滚动。代码块部分由 CSS 层实现，工具输出部分只在插件分组下生效。 */
