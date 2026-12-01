@@ -10,7 +10,7 @@
 - 设置页只改 V2 相关选项的文案和提示。
 - 不改：`index.client.tsx`、`index.server.ts`、`shared/preferences.ts`。
 - 入口：`client/grouping/index.ts` 的 `installGrouping(client)`。
-- 只在 `grouping=plugin` 时注册 transformer 和 renderer；偏好切走时全部移除。与 V1 的失败上浮按 `grouping` 互斥。
+- 只在 `grouping=plugin` 时注册 transformer 和 renderer；偏好切走时全部移除。
 
 ## 第 0 步：先做原型验证
 
@@ -43,7 +43,7 @@
 
 ### 目录结构（`client/grouping/`）
 
-- `types.ts`：时间线副本条目、工作组、独立思考段、独立失败行、折叠轮次及行级订阅状态类型。
+- `types.ts`：时间线副本条目、工作组、独立思考段、折叠轮次及行级订阅状态类型。
 - `replica.ts`：按 `agentId` 单例的时间线副本（`AgentReplica`）与严格归属查询管理器（`ReplicaManager`）。
   - 引用计数与去重：该 agent 有任意插件行挂载时持有，全部卸载后延迟 5s 释放；同一 agent、同一 epoch 只保留一个在途尾拉请求（首屏 20 行同时挂载只发 1 次尾拉）；`disposeAll()` 之后丢弃所有晚到响应、不再发任何请求或新建订阅。
   - 并发与一致性：`tailRequestId` + `epochGeneration` 单调计数器确保 `replacement` 不会被旧尾拉覆盖；相邻的同 `messageId` 片段（含尾页与实时片段重叠或刚好相邻交接）按连续 `liveChunks` 无损合并，被其他条目隔开的同 ID 回复段各自独立成条；尾页最后一条思考在 agent 运行中标记为仍在流式（副本在思考中途才建立时，后续 chunk 必须并进这一条，否则副本里的思考被拆成两条，与宿主合并后的全文永远对不上，整组退回原生）；无论尾页合并还是纯实时流出现 seq 缺口，均保留已有片段并复用单在途请求发起追赶尾拉（最多 5 次），追平前由原文一致校验与容器门禁保证原文与成员不被隐藏；请求失败记录 `console.warn` 并按指数退避（最多 3 次）重试。
@@ -61,7 +61,7 @@
   - `tool-detail.tsx`：第三层详情视图（shell、read、edit diff、write 明确标注“写入内容”、search、fetch、sub_agent、worktree_setup、plan、unknown JSON、错误横幅）。
   - `rows.tsx`：5 个宿主 Renderer（`polish-work-group`、`polish-thinking`、`polish-thinking-live`、`polish-failed-tool`、`polish-turn-summary`），使用按行订阅 `useReplicaRow` 与统一展开记忆，不加负边距。
     - `polish-thinking-live` 占位行直接复用运行中的 `ThinkingBlock`（不可点击），与运行中组头、运行中独立 Thought 行同高同字号同闪光文案；挂载时通过 `useReplicaRow` 持有并按需创建该 agent 的副本，做法与 `tool_call` 降级行一致。
-    - 手机触控：`layout.compact` 时所有可点的插件自绘行（组头、组成员、思考、轮次摘要、失败行）用 `hitSlop` 外扩到不少于 44pt，不改视觉行高；文案一律 `numberOfLines={1}` 省略，不换行撑高。
+    - 手机触控：`layout.compact` 时所有可点的插件自绘行（组头、组成员、思考、轮次摘要）用 `hitSlop` 外扩到不少于 44pt，不改视觉行高；文案一律 `numberOfLines={1}` 省略，不换行撑高。
 - `index.ts`：`installGrouping(client)` 入口，互斥启停、双 ID 交替节流重算与全量重算窗口标记（`beginFullRecomputePass`）。
 
 ### 复杂度与长会话实测
@@ -81,9 +81,9 @@
 
 规格见 design.md「插件分组 → 工作组展开后」和「工作行的字号与颜色」。落在 `components/rows.tsx`、`summary.ts`、`client/look/tokens.ts`（`expandStyle`）和 `client/look/colors.ts`（`workRowColors`）：
 
-- **字号**：组头、成员行、思考行、轮次摘要、失败行统一 14px；右侧元信息 12px。现有的 13 / 12.5 / 11.5 / 12px 全部收掉。
+- **字号**：组头、成员行、思考行、轮次摘要统一 14px；右侧元信息 12px。现有的 13 / 12.5 / 11.5 / 12px 全部收掉。
 - **字重**：成员行动词去掉 `fontWeight: "500"`，和对象同字重。
-- **颜色**：文字用 `theme.colors.foreground` 降透明度（暗色约 55%，亮色约 60%），hover / 展开时变成 `foreground`；动词、对象、元信息、图标、`›` 同一颜色；`statusDanger` 只用在失败图标和失败标记上。不再用 `foregroundMuted`。
+- **颜色**：文字用 `theme.colors.foreground` 降透明度（暗色约 55%，亮色约 60%），hover / 展开时变成 `foreground`；动词、对象、元信息、图标、`›` 同一颜色；`statusDanger` 只用在失败图标和失败标记上（卡片样式不带图标，失败成员行末尾加红色 “failed” 文字）。不再用 `foregroundMuted`。
 - **展开容器**：按骨架分两种，取值放进 `SkeletonTokens`（比如加一个展开样式字段），不在组件里判断骨架名。
   - `card`（Claude）：透明底、1px 细边框（颜色同 CSS 层的细边）、`controlRadius` 圆角，成员行之间 hairline 分隔线，成员行不显示图标。
   - `rail`（T3、Blue Topaz）：无底无框，左侧一条 1px 细竖线，成员行带 13px 图标。
@@ -106,6 +106,7 @@
 - 深历史分页单次打开最多连续向前补拉 25 页（约 5000 条），更早的历史行保持单条降级显示，不影响继续浏览。
 - 被收起的组成员、思考和 Codex 模式被折叠的中间回复，原生 Ctrl+F 搜不到。
 - 插件行底距保持宿主固定的 16px，不做负边距回收。
+- 插件自绘行的展开没有接入宿主的展开定位机制（`useDisclosureHold`，见 `reference/paseo/docs/agent-stream-disclosure.md`）：插件 SDK 没有开放它。展开长工具组时组头可能不停在原位，Android 上展开内容可能在首帧盖住下一行；150ms 淡入只处理透明度，不补偿位置。
 - 原生“聊天显示”必须设为「完整」，否则原生折叠轮次会把插件行折成计数为 0 的摘要（已在设置页 V2 选项提示中说明）。
 
 ## 验收
@@ -113,10 +114,10 @@
 - `npm run typecheck` 通过。
 - 本机 Mac 桌面实测一个真实编码会话（含连续 shell、读写文件、思考、一次失败调用、多段回复）：
   - 运行中：组头显示当前步骤；运行中点开后逐条实时追加；完成后没点开的组显示汇总，点开过的保持展开。
-  - `thinking` 两种模式、`turnFold` 两种模式、`surfaceFailures` 开关的效果都符合 design.md。
+  - `thinking` 两种模式、`turnFold` 两种模式的效果都符合 design.md；失败调用留在组内，带失败标记，组头显示 “N failed”。
   - 三层展开都能用；滚出屏幕再滚回来，展开状态保持。
   - 工作行：三套骨架下截图，和 Claude Code、Codex 的展开样式并排对比；字号统一、层级只靠颜色，思考标题不出现 `**`。
-  - 工作组展开不限高、150ms 淡入；宽屏下具体内容（单条调用详情、思考、失败行、中间回复）超过 480px 在框内滚动，没有 Show more；运行中的工具和流式思考不限高。
+  - 工作组展开不限高、150ms 淡入；宽屏下具体内容（单条调用详情、思考、中间回复）超过 480px 在框内滚动，没有 Show more；运行中的工具和流式思考不限高，运行结束后详情框不重挂、滚到末尾。手机上单条调用和思考都弹出卡片。
   - 长会话（几百个工具调用）里翻历史不卡、不错位。
 - 切回 `grouping=native` 后，所有插件行消失，原生分组恢复。
 - iOS：同一会话能显示组行和思考行，详情用 Modal 打开，不报错。

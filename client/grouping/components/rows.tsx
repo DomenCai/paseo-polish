@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useSyncExternalStore } from "react";
-import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
+import { Animated, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { Icon, Markdown, Modal } from "@getpaseo/plugin/client/ui";
@@ -14,13 +14,11 @@ import {
   describeCurrentStep,
   describeToolCall,
   formatDurationMs,
-  formatErrorText,
   singleLine,
   stripInlineMarkdown,
   toolRowLabel,
 } from "../summary";
 import type {
-  FailedToolRow as FailedToolRowModel,
   FoldedTurn,
   ThinkingGroup,
   WorkGroup,
@@ -44,12 +42,6 @@ export const thinkingRowDataSchema = z.object({
 export type ThinkingRowData = z.output<typeof thinkingRowDataSchema>;
 
 export const thinkingLiveDataSchema = z.object({});
-
-export const failedToolDataSchema = z.object({
-  rowKey: z.string(),
-  fallbackCall: z.record(z.string(), z.unknown()).optional(),
-});
-export type FailedToolRowData = z.output<typeof failedToolDataSchema>;
 
 export const turnSummaryDataSchema = z.object({
   turnKey: z.string(),
@@ -156,11 +148,8 @@ function MemberToolRow({
     else toggleExpanded();
   };
 
-  const textColor = isFailed
-    ? theme.colors.statusDanger
-    : hovered || expanded
-      ? colors.textActive
-      : colors.text;
+  // 红色只给失败标记：rail 用失败图标，card 不带图标，用一个 “failed” 文字标记
+  const textColor = hovered || expanded ? colors.textActive : colors.text;
 
   return (
     <View
@@ -184,8 +173,12 @@ function MemberToolRow({
           },
         ]}
       >
-        {layout.showIcon || isFailed ? (
-          <Icon name={isFailed ? "AlertCircle" : info.icon} size={13} color={textColor} />
+        {layout.showIcon ? (
+          <Icon
+            name={isFailed ? "AlertCircle" : info.icon}
+            size={13}
+            color={isFailed ? theme.colors.statusDanger : textColor}
+          />
         ) : null}
         <ShimmerText active={isRunning} numberOfLines={1} style={[styles.memberLabel, { color: textColor }]}>
           {label}
@@ -195,12 +188,17 @@ function MemberToolRow({
             {info.meta}
           </Text>
         ) : null}
+        {isFailed && !layout.showIcon ? (
+          <Text numberOfLines={1} style={[styles.memberMeta, { color: theme.colors.statusDanger }]}>
+            failed
+          </Text>
+        ) : null}
         <Icon name={expanded && !compact ? "ChevronDown" : "ChevronRight"} size={12} color={textColor} />
       </Pressable>
 
       {!compact && expanded ? (
         <View style={styles.memberDetailInline}>
-          <ScrollBox disabled={isRunning}>
+          <ScrollBox unbounded={isRunning}>
             <ToolDetailView call={call} theme={theme} tokens={tokens} />
           </ScrollBox>
         </View>
@@ -286,7 +284,7 @@ function MemberReasoningRow({
 
       {!compact && expanded ? (
         <View style={styles.reasoningBodyInline}>
-          <ScrollBox disabled={member.streaming}>
+          <ScrollBox unbounded={member.streaming}>
             <Markdown>{member.text}</Markdown>
           </ScrollBox>
         </View>
@@ -316,7 +314,7 @@ function MemberReasoningRow({
 function FadeIn({ children }: { children: React.ReactNode }) {
   const [opacity] = useState(() => new Animated.Value(0));
   useEffect(() => {
-    Animated.timing(opacity, { toValue: 1, duration: 150, useNativeDriver: true }).start();
+    Animated.timing(opacity, { toValue: 1, duration: 150, useNativeDriver: Platform.OS !== "web" }).start();
   }, [opacity]);
   return <Animated.View style={{ opacity }}>{children}</Animated.View>;
 }
@@ -344,7 +342,7 @@ function WorkGroupBlock({
   const failureBadge =
     !isRunning && group.failedCount > 0 ? `${group.failedCount} failed` : null;
   const colors = workRowColors(theme);
-  const textColor = hovered || isRunning ? colors.textActive : colors.text;
+  const textColor = hovered || expanded || isRunning ? colors.textActive : colors.text;
 
   return (
     <View style={styles.rowRoot}>
@@ -438,7 +436,12 @@ function ThinkingBlock({
       ? `Thought for ${duration}`
       : "Thought";
   const colors = workRowColors(theme);
-  const textColor = hovered || group.streaming ? colors.textActive : colors.text;
+  const textColor = hovered || (expanded && !inert) || group.streaming ? colors.textActive : colors.text;
+
+  const handlePress = () => {
+    if (compact) setExpanded(agentId, group.key, true);
+    else toggleExpanded();
+  };
 
   return (
     <View style={styles.rowRoot}>
@@ -446,7 +449,7 @@ function ThinkingBlock({
         accessibilityRole="button"
         hitSlop={summaryHitSlop(compact, tokens)}
         disabled={inert}
-        onPress={toggleExpanded}
+        onPress={handlePress}
         onHoverIn={() => setHovered(true)}
         onHoverOut={() => setHovered(false)}
         style={[
@@ -461,97 +464,21 @@ function ThinkingBlock({
         <ShimmerText active={group.streaming} numberOfLines={1} style={[styles.summaryText, { color: textColor }]}>
           {label}
         </ShimmerText>
-        <Icon name={expanded && !inert ? "ChevronDown" : "ChevronRight"} size={13} color={textColor} />
+        <Icon name={expanded && !inert && !compact ? "ChevronDown" : "ChevronRight"} size={13} color={textColor} />
       </Pressable>
 
-      {expanded && group.combinedText ? (
+      {!compact && expanded && group.combinedText ? (
         <View style={[expandedContainerStyle(tokens, colors), styles.expandedText]}>
-          <ScrollBox disabled={group.streaming}>
+          <ScrollBox unbounded={group.streaming}>
             <Markdown>{group.combinedText}</Markdown>
           </ScrollBox>
         </View>
       ) : null}
-    </View>
-  );
-}
 
-function FailedToolBlock({
-  agentId,
-  row,
-  theme,
-  tokens,
-  compact,
-}: {
-  agentId: string;
-  row: FailedToolRowModel;
-  theme: PluginTheme;
-  tokens: SkeletonTokens;
-  compact: boolean;
-}) {
-  const [expanded, toggleExpanded] = useExpanded(agentId, row.key);
-  const [hovered, setHovered] = useState(false);
-
-  const info = describeToolCall(row.call);
-  const errorPreview = singleLine(formatErrorText(row.call.error), 52);
-  const colors = workRowColors(theme);
-
-  const handlePress = () => {
-    if (compact) setExpanded(agentId, row.key, true);
-    else toggleExpanded();
-  };
-
-  return (
-    <View style={styles.rowRoot}>
-      <Pressable
-        accessibilityRole="button"
-        hitSlop={summaryHitSlop(compact, tokens)}
-        onPress={handlePress}
-        onHoverIn={() => setHovered(true)}
-        onHoverOut={() => setHovered(false)}
-        style={[
-          styles.summaryRow,
-          {
-            minHeight: tokens.workRowHeight,
-            borderRadius: tokens.controlRadius,
-            backgroundColor: hovered ? colors.hoverFill : "transparent",
-          },
-        ]}
-      >
-        <Icon name="AlertCircle" size={13} color={theme.colors.statusDanger} />
-        <Text numberOfLines={1} style={[styles.summaryText, { color: theme.colors.statusDanger }]}>
-          {toolRowLabel(info)}
-        </Text>
-        {errorPreview ? (
-          <Text
-            numberOfLines={1}
-            style={[styles.summaryText, styles.fill, { color: hovered || expanded ? colors.textActive : colors.text }]}
-          >
-            {errorPreview}
-          </Text>
-        ) : null}
-        <Icon
-          name={expanded && !compact ? "ChevronDown" : "ChevronRight"}
-          size={13}
-          color={hovered || expanded ? colors.textActive : colors.text}
-        />
-      </Pressable>
-
-      {!compact && expanded ? (
-        <View style={[expandedContainerStyle(tokens, colors, theme.colors.statusDanger), styles.expandedText]}>
-          <ScrollBox>
-            <ToolDetailView call={row.call} theme={theme} tokens={tokens} />
-          </ScrollBox>
-        </View>
-      ) : null}
-
-      {compact ? (
-        <Modal
-          title={toolRowLabel(info)}
-          open={expanded}
-          onOpenChange={(open) => setExpanded(agentId, row.key, open)}
-        >
+      {compact && !inert ? (
+        <Modal title={label} open={expanded} onOpenChange={(open) => setExpanded(agentId, group.key, open)}>
           <Modal.Content>
-            <ToolDetailView call={row.call} theme={theme} tokens={tokens} />
+            <Markdown>{group.combinedText}</Markdown>
           </Modal.Content>
         </Modal>
       ) : null}
@@ -575,7 +502,7 @@ function FoldedTurnBlock({
   const [expanded, toggleExpanded] = useExpanded(agentId, turn.key);
   const [hovered, setHovered] = useState(false);
   const colors = workRowColors(theme);
-  const textColor = hovered ? colors.textActive : colors.text;
+  const textColor = hovered || expanded ? colors.textActive : colors.text;
 
   return (
     <View style={styles.rowRoot}>
@@ -638,21 +565,9 @@ function FoldedTurnBlock({
                 />
               );
             }
-            if (part.kind === "failed_tool") {
-              return (
-                <FailedToolBlock
-                  key={part.key}
-                  agentId={agentId}
-                  row={part}
-                  theme={theme}
-                  tokens={tokens}
-                  compact={compact}
-                />
-              );
-            }
             return (
               <View key={part.key} style={styles.intermediateReply}>
-                <ScrollBox>
+                <ScrollBox unbounded={compact}>
                   <Markdown>{part.text}</Markdown>
                 </ScrollBox>
               </View>
@@ -786,55 +701,6 @@ export function ThinkingLiveRenderer({
       inert
     />
   );
-}
-
-export function FailedToolRenderer({
-  agentId,
-  item,
-  theme,
-  layout,
-}: PluginTimelineItemProps<FailedToolRowData>) {
-  const state = useReplicaRow(agentId, "failed_tool", item.data.rowKey);
-  const tokens = useSkeletonTokens();
-  const row = state.row;
-
-  useEffect(() => {
-    if (!state.ready || row || !state.hasOlder) return;
-    getActiveReplicaManager()?.get(agentId)?.requestOlderHistory();
-  }, [agentId, row, state.hasOlder, state.oldestSeq, state.ready]);
-
-  if (row) {
-    return (
-      <FailedToolBlock
-        agentId={agentId}
-        row={row}
-        theme={theme}
-        tokens={tokens}
-        compact={layout.compact}
-      />
-    );
-  }
-
-  if (isToolCallLike(item.data.fallbackCall)) {
-    const fallbackRow: FailedToolRowModel = {
-      kind: "failed_tool",
-      key: item.data.rowKey,
-      turnKey: "",
-      call: item.data.fallbackCall,
-      timestampMs: Date.now(),
-    };
-    return (
-      <FailedToolBlock
-        agentId={agentId}
-        row={fallbackRow}
-        theme={theme}
-        tokens={tokens}
-        compact={layout.compact}
-      />
-    );
-  }
-
-  return null;
 }
 
 export function TurnSummaryRenderer({

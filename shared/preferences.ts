@@ -13,8 +13,6 @@ export const preferencesSchema = z.object({
   thinking: z.enum(["grouped", "separate"]).default("grouped"),
   /** 轮次折叠：claude = 保留全部回复段落；codex = 一轮完成后只留最后回复。仅 grouping=plugin 生效。 */
   turnFold: z.enum(["claude", "codex"]).default("claude"),
-  /** 失败的工具调用单独成行显示。 */
-  surfaceFailures: z.boolean().default(false),
 });
 
 export type Preferences = z.output<typeof preferencesSchema>;

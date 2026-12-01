@@ -49,7 +49,6 @@ function readGroupingPrefs(): GroupingPreferences {
   return {
     thinking: prefs.thinking,
     turnFold: prefs.turnFold,
-    surfaceFailures: prefs.surfaceFailures,
   };
 }
 
@@ -84,8 +83,6 @@ function rowFromModel<K extends ReplicaRowKind>(
       return model.groupsByKey.get(key) as ReplicaRowByKind[K] | undefined;
     case "thinking":
       return model.thinkingByKey.get(key) as ReplicaRowByKind[K] | undefined;
-    case "failed_tool":
-      return model.failedByKey.get(key) as ReplicaRowByKind[K] | undefined;
     case "folded_turn":
       return model.turnsByKey.get(key) as ReplicaRowByKind[K] | undefined;
   }
@@ -125,7 +122,7 @@ function migrateFallbackExpansions(agentId: string, model: CompiledGroupingModel
       const callId = key.slice("g:".length);
       const role = model.roleByCallId.get(callId);
       if (!role) continue;
-      if (role.kind === "group_head" || role.kind === "turn_head" || role.kind === "failed_call") {
+      if (role.kind === "group_head" || role.kind === "turn_head") {
         migrateExpanded(agentId, key, role.key);
         continue;
       }

@@ -79,12 +79,6 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
             ]}
             onValueChange={(turnFold) => update({ turnFold: turnFold as Preferences["turnFold"] })}
           />
-          <SettingsSwitch
-            label="失败的工具调用单独显示"
-            hint="开启后，失败的调用会单独成行并可展开查看错误和输出（原生分组下会在此处断开工具组）"
-            value={values.surfaceFailures}
-            onValueChange={(surfaceFailures) => update({ surfaceFailures })}
-          />
           <SettingsRow label="Paseo 聊天显示">
             <Text style={{ color: theme.colors.foregroundMuted }}>
               {pluginGrouping

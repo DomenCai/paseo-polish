@@ -11,7 +11,6 @@ import {
 import type {
   AssistantRoleRecord,
   CompiledGroupingModel,
-  FailedToolRow,
   FoldedTurn,
   FoldedTurnPart,
   GroupingPreferences,
@@ -222,20 +221,6 @@ function segmentRange(
     if (item.type === "tool_call" && !isAgentMessagePrompt(item)) {
       if (prefs.thinking === "separate") flushThought();
 
-      if (prefs.surfaceFailures && item.status === "failed") {
-        flushWork();
-        const failedRow: FailedToolRow = {
-          kind: "failed_tool",
-          key: `f:${item.callId}`,
-          turnKey,
-          call: item,
-          timestampMs: entry.timestampMs,
-        };
-        parts.push(failedRow);
-        partEntries.push([entry]);
-        continue;
-      }
-
       workBuffer.push({
         entry,
         member: {
@@ -365,15 +350,10 @@ function sameThinkingGroup(a: ThinkingGroup, b: ThinkingGroup): boolean {
   );
 }
 
-function sameFailedToolRow(a: FailedToolRow, b: FailedToolRow): boolean {
-  return a.key === b.key && a.call === b.call;
-}
-
 function sameFoldedTurnPart(a: FoldedTurnPart, b: FoldedTurnPart): boolean {
   if (a.kind !== b.kind || a.key !== b.key) return false;
   if (a.kind === "work_group" && b.kind === "work_group") return sameWorkGroup(a, b);
   if (a.kind === "thinking" && b.kind === "thinking") return sameThinkingGroup(a, b);
-  if (a.kind === "failed_tool" && b.kind === "failed_tool") return sameFailedToolRow(a, b);
   if (a.kind === "assistant_message" && b.kind === "assistant_message") return a.text === b.text;
   return false;
 }
@@ -413,7 +393,6 @@ export function compileGroupingModel(input: {
   const { agentId, entries, prefs, isAgentRunning, previous } = input;
   const groupsByKey = new Map<string, WorkGroup>();
   const thinkingByKey = new Map<string, ThinkingGroup>();
-  const failedByKey = new Map<string, FailedToolRow>();
   const turnsByKey = new Map<string, FoldedTurn>();
 
   const roleByCallId = new Map<string, ItemRole>();
@@ -493,7 +472,6 @@ export function compileGroupingModel(input: {
       for (const part of segmented.parts) {
         if (part.kind === "work_group") groupsByKey.set(part.key, part);
         else if (part.kind === "thinking") thinkingByKey.set(part.key, part);
-        else if (part.kind === "failed_tool") failedByKey.set(part.key, part);
       }
 
       const foldableSet = new Set(foldableEntries.map((item) => item.entry));
@@ -534,17 +512,13 @@ export function compileGroupingModel(input: {
       }
 
       const firstEntry = partEntryList[0]!;
-      let containerKey = part.key;
+      const containerKey = part.key;
       if (part.kind === "work_group") {
         groupsByKey.set(part.key, part);
         headRoleByEntry.set(firstEntry, { kind: "group_head", agentId, key: part.key });
       } else if (part.kind === "thinking") {
         thinkingByKey.set(part.key, part);
         headRoleByEntry.set(firstEntry, { kind: "thinking_head", agentId, key: part.key });
-      } else if (part.kind === "failed_tool") {
-        failedByKey.set(part.key, part);
-        headRoleByEntry.set(firstEntry, { kind: "failed_call", agentId, key: part.key });
-        containerKey = part.key;
       }
       for (let k = 1; k < partEntryList.length; k += 1) {
         hiddenContainerByEntry.set(partEntryList[k]!, containerKey);
@@ -574,10 +548,6 @@ export function compileGroupingModel(input: {
       const prev = previous.thinkingByKey.get(key);
       if (prev && sameThinkingGroup(prev, next)) thinkingByKey.set(key, prev);
     }
-    for (const [key, next] of failedByKey) {
-      const prev = previous.failedByKey.get(key);
-      if (prev && sameFailedToolRow(prev, next)) failedByKey.set(key, prev);
-    }
     for (const [key, next] of turnsByKey) {
       const prev = previous.turnsByKey.get(key);
       if (prev && sameFoldedTurn(prev, next)) turnsByKey.set(key, prev);
@@ -587,7 +557,6 @@ export function compileGroupingModel(input: {
   return {
     groupsByKey,
     thinkingByKey,
-    failedByKey,
     turnsByKey,
     roleByCallId,
     assistantSegmentsByMessageId,
@@ -600,6 +569,6 @@ export function compileGroupingModel(input: {
 export const EMPTY_COMPILED_MODEL: CompiledGroupingModel = compileGroupingModel({
   agentId: "",
   entries: [],
-  prefs: { thinking: "grouped", turnFold: "claude", surfaceFailures: false },
+  prefs: { thinking: "grouped", turnFold: "claude" },
   isAgentRunning: false,
 });

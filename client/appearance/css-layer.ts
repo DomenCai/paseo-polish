@@ -82,11 +82,12 @@ const tableCell = `:is(th, td, [data-paseo-markdown-tag="th"], [data-paseo-markd
 /**
  * Blue Topaz 标题色（取自 Obsidian 主题 Blue Topaz，MIT，Copyright (c) 2020 whyt-byte）。
  * 暗色是原主题的彩虹六色；亮色原主题从 hsl(216 88% 26%) 渐变到 hsl(209 65% 72%)，
- * 后几级在白底上对比度不到 3:1，这里把亮度终点收到 50%。
+ * 后几级叠上 15% 同色底后对比度不到 4.5:1（H5/H6 是 15px 粗体，不算大字），
+ * 这里把亮度终点收到 37%，白底与 Claude Light 米白底上六级都不低于 4.5:1。
  */
 const BLUE_TOPAZ_HEADINGS: Record<Scheme, readonly string[]> = {
   dark: ["78 62% 47%", "118 42% 49%", "180 53% 48%", "216 69% 68%", "258 79% 77%", "290 85% 81%"],
-  light: ["216 88% 26%", "215 83% 31%", "214 79% 36%", "212 74% 41%", "211 70% 46%", "209 65% 50%"],
+  light: ["216 88% 26%", "215 84% 29%", "214 80% 31%", "212 76% 33%", "211 72% 35%", "209 68% 37%"],
 };
 
 /** Blue Topaz 骨架的 Markdown 排版：彩虹标题、强调色引用块、带表头底色的斑马表格、半透明代码底、加粗行内代码。 */
@@ -129,8 +130,7 @@ ${MD} :is(td, [data-paseo-markdown-tag="td"]) {
   background-color: transparent !important;
 }
 
-${MD} :is(th, [data-paseo-markdown-tag="th"]),
-${MD} :is(thead, [data-paseo-markdown-tag="thead"]) > ${mdTag("tr")} {
+${MD} :is(th, [data-paseo-markdown-tag="th"]) {
   background-color: color-mix(in srgb, var(--colors-accent, #2d82cd) 10%, transparent) !important;
 }
 
@@ -198,11 +198,13 @@ function buildCss(skeleton: Preferences["skeleton"]): string {
   const fileIcon = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z'/%3E%3Cpath d='M14 2v6h6'/%3E%3C/svg%3E")`;
 
   const workRows = `:is([data-testid="tool-call-group"], [data-testid="tool-call-badge"], [data-testid="turn-summary"])`;
+  // 只对组行和轮次摘要收起图标槽、补 ›。单条工具行保留原生图标槽：失败时那里是红色警告图标，
+  // 宿主没有稳定的失败标记可供 CSS 区分，收起会让失败调用在收起状态下看不出来。
+  const summaryRows = `:is([data-testid="tool-call-group"], [data-testid="turn-summary"])`;
 
   // T3 / Claude 的表格：去掉原生表头底色、隔行底色、竖线与外框，只留行之间的横向细线
   const hairlineTables = `
-${MD} ${mdTag("table")},
-${MD} div:has(> ${mdTag("table")}) {
+${MD} ${mdTag("table")} {
   border-color: transparent !important;
   background-color: transparent !important;
 }
@@ -349,7 +351,7 @@ ${workRows} > div:first-child:hover {
 }
 
 /* 收起左侧 22px 图标槽（仅作用于含 SVG 的精确图标槽，失配时退回原生） */
-${workRows} > div:first-child > [role="button"] > div:first-child:has(svg) {
+${summaryRows} > div:first-child > [role="button"] > div:first-child:has(svg) {
   max-width: 0 !important;
   margin-right: 0 !important;
   opacity: 0 !important;
@@ -357,7 +359,7 @@ ${workRows} > div:first-child > [role="button"] > div:first-child:has(svg) {
 }
 
 /* 末尾补 ›，展开时旋 90°；挂在 labelRow 末尾以便紧贴文案且不影响 shimmer */
-${workRows} > div:first-child > [role="button"] > div:last-child::after {
+${summaryRows} > div:first-child > [role="button"] > div:last-child::after {
   content: "›";
   margin-left: 6px;
   opacity: 0.5;
@@ -366,11 +368,11 @@ ${workRows} > div:first-child > [role="button"] > div:last-child::after {
   transition: opacity 150ms ease, transform 150ms ease;
 }
 
-${workRows} > div:first-child > [role="button"]:hover > div:last-child::after {
+${summaryRows} > div:first-child > [role="button"]:hover > div:last-child::after {
   opacity: 0.9;
 }
 
-${workRows} > div:first-child > [role="button"][aria-expanded="true"] > div:last-child::after {
+${summaryRows} > div:first-child > [role="button"][aria-expanded="true"] > div:last-child::after {
   transform: rotate(90deg);
   opacity: 0.85;
 }

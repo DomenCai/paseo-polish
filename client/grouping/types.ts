@@ -1,7 +1,7 @@
 import type { AgentTimelineItem, ToolCallTimelineItem } from "@getpaseo/protocol/agent-types";
 import type { Preferences } from "../../shared/preferences";
 
-export type GroupingPreferences = Pick<Preferences, "thinking" | "turnFold" | "surfaceFailures">;
+export type GroupingPreferences = Pick<Preferences, "thinking" | "turnFold">;
 
 /** 实时流式收到的单条文本增量片段（带服务端真实 seq），用于与尾页精确无损合并。 */
 export interface LiveTextChunk {
@@ -65,14 +65,6 @@ export interface ThinkingGroup {
   durationMs: number | null;
 }
 
-export interface FailedToolRow {
-  kind: "failed_tool";
-  key: string;
-  turnKey: string;
-  call: ToolCallTimelineItem;
-  timestampMs: number;
-}
-
 export interface IntermediateAssistantPart {
   kind: "assistant_message";
   key: string;
@@ -82,7 +74,6 @@ export interface IntermediateAssistantPart {
 export type FoldedTurnPart =
   | WorkGroup
   | ThinkingGroup
-  | FailedToolRow
   | IntermediateAssistantPart;
 
 export interface FoldedTurn {
@@ -96,7 +87,6 @@ export interface FoldedTurn {
 export type ItemRole =
   | { kind: "group_head"; agentId: string; key: string }
   | { kind: "thinking_head"; agentId: string; key: string }
-  | { kind: "failed_call"; agentId: string; key: string }
   | { kind: "turn_head"; agentId: string; key: string }
   | { kind: "hidden"; agentId: string; containerKey: string }
   | { kind: "passthrough"; agentId: string };
@@ -116,7 +106,6 @@ export interface AssistantRoleRecord {
 export interface CompiledGroupingModel {
   groupsByKey: ReadonlyMap<string, WorkGroup>;
   thinkingByKey: ReadonlyMap<string, ThinkingGroup>;
-  failedByKey: ReadonlyMap<string, FailedToolRow>;
   turnsByKey: ReadonlyMap<string, FoldedTurn>;
   roleByCallId: ReadonlyMap<string, ItemRole>;
   /** 按 messageId 分组的回复段列表：被其他条目隔开的同 ID 段各自独立成项。 */
@@ -128,12 +117,11 @@ export interface CompiledGroupingModel {
   structuralSignature: string;
 }
 
-export type ReplicaRowKind = "work_group" | "thinking" | "failed_tool" | "folded_turn";
+export type ReplicaRowKind = "work_group" | "thinking" | "folded_turn";
 
 export type ReplicaRowByKind = {
   work_group: WorkGroup;
   thinking: ThinkingGroup;
-  failed_tool: FailedToolRow;
   folded_turn: FoldedTurn;
 };
 

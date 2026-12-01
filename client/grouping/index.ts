@@ -3,12 +3,10 @@ import type { PluginTimelineTransformResult } from "@getpaseo/plugin";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { getPreferences, subscribePreferences } from "../preferences-store";
 import {
-  FailedToolRenderer,
   ThinkingLiveRenderer,
   ThinkingRenderer,
   TurnSummaryRenderer,
   WorkGroupRenderer,
-  failedToolDataSchema,
   thinkingLiveDataSchema,
   thinkingRowDataSchema,
   turnSummaryDataSchema,
@@ -23,7 +21,6 @@ const RECOMPUTE_THROTTLE_MS = 80;
 
 const KIND_WORK_GROUP = "polish-work-group";
 const KIND_THINKING = "polish-thinking";
-const KIND_FAILED_TOOL = "polish-failed-tool";
 const KIND_TURN_SUMMARY = "polish-turn-summary";
 const KIND_THINKING_LIVE = "polish-thinking-live";
 
@@ -73,18 +70,6 @@ function roleToResult(role: ItemRole): PluginTimelineTransformResult | undefined
             kind: KIND_THINKING,
             version: 1,
             data: { groupKey: role.key },
-          },
-        ],
-      };
-    case "failed_call":
-      return {
-        items: [
-          {
-            type: "plugin",
-            id: role.key,
-            kind: KIND_FAILED_TOOL,
-            version: 1,
-            data: { rowKey: role.key },
           },
         ],
       };
@@ -203,23 +188,6 @@ export function installGrouping(client: PluginClientContext): () => void {
           }
 
           // 仅对未建副本的 tool_call 输出降级插件行，供 renderer 拿到 agentId 初始化副本。
-          const activePrefs = getPreferences();
-          if (activePrefs.surfaceFailures && item.status === "failed") {
-            return {
-              items: [
-                {
-                  type: "plugin",
-                  id: `f:${item.callId}`,
-                  kind: KIND_FAILED_TOOL,
-                  version: 1,
-                  data: {
-                    rowKey: `f:${item.callId}`,
-                    fallbackCall: toJsonData(item as ToolCallTimelineItem),
-                  },
-                },
-              ],
-            };
-          }
           return {
             items: [
               {
@@ -346,12 +314,6 @@ export function installGrouping(client: PluginClientContext): () => void {
         Component: ThinkingLiveRenderer,
       }),
       client.addTimelineRenderer({
-        kind: KIND_FAILED_TOOL,
-        version: 1,
-        schema: failedToolDataSchema,
-        Component: FailedToolRenderer,
-      }),
-      client.addTimelineRenderer({
         kind: KIND_TURN_SUMMARY,
         version: 1,
         schema: turnSummaryDataSchema,
@@ -395,15 +357,10 @@ export function installGrouping(client: PluginClientContext): () => void {
       return;
     }
     if (!installed || !manager) return;
-    if (
-      next.thinking !== prev.thinking ||
-      next.turnFold !== prev.turnFold ||
-      next.surfaceFailures !== prev.surfaceFailures
-    ) {
+    if (next.thinking !== prev.thinking || next.turnFold !== prev.turnFold) {
       manager.recompileAll({
         thinking: next.thinking,
         turnFold: next.turnFold,
-        surfaceFailures: next.surfaceFailures,
       });
       if (next.turnFold !== prev.turnFold) {
         if (recomputeTimer !== null) {

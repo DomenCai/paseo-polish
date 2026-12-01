@@ -14,7 +14,7 @@ paseo plugin install git:https://github.com/DomenCai/paseo-polish.git
 |---|---|
 | [docs/design.md](docs/design.md) | 用户已定的决定、设置项、骨架、配色、交互规格、决策记录 |
 | [docs/paseo-facts.md](docs/paseo-facts.md) | 依赖的 Paseo 行为与源码位置（0.18.2） |
-| [docs/v1-appearance.md](docs/v1-appearance.md) | V1：配色、桌面 CSS 层、原生分组美化、原生模式下的失败上浮 |
+| [docs/v1-appearance.md](docs/v1-appearance.md) | V1：配色、桌面 CSS 层、原生分组美化 |
 | [docs/v2-grouping.md](docs/v2-grouping.md) | V2：插件分组引擎 |
 
 ## 结构

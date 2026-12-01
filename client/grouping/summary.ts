@@ -96,8 +96,6 @@ export function formatTurnSummary(parts: readonly FoldedTurnPart[]): {
         if (member.kind === "tool_call") accumulateToolCall(counts, member.call);
         else counts.thoughtCount += 1;
       }
-    } else if (part.kind === "failed_tool") {
-      accumulateToolCall(counts, part.call);
     } else if (part.kind === "thinking") {
       counts.thoughtCount += 1;
     } else if (part.kind === "assistant_message") {
