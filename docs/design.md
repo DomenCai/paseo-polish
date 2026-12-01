@@ -71,7 +71,7 @@ Polish 是一个只做界面与交互重设计的 Paseo 插件：外观向 T3 Co
 | `cssLayer` | `true` / `false` | 桌面、网页的 CSS 修饰层总开关 |
 | `wrapLines` | `false` / `true`（界面名「长行自动换行」） | 关闭时不换行、横向滚动。回复代码块走 CSS 层（桌面、网页）；工具输出（含 diff）只在插件分组下、全平台。命令框始终换行，保证整条命令可见。原生分组的工具详情本来就是横向滚动，不受影响 |
 | `mergeTools` | `false` / `true`（界面名「合并工具调用」） | 打开用插件分组引擎，关闭用 Paseo 原生分组 |
-| `shortenPaths` | `true` / `false`（界面名「缩短路径」） | 仅 `mergeTools`；关闭时置灰。文件路径在 workspace 内显示相对路径、home 下显示 `~/…`；命令和搜索词里只把 home 换成 `~`；成员行文件名本来只显示最后两段，不变。复制、打开文件仍用原文 |
+| `shortenPaths` | `true` / `false`（界面名「缩短路径」） | 仅 `mergeTools`；关闭时置灰。文件路径在 workspace 内显示相对路径、home 下显示 `~/…`；命令和搜索词里只把 home 换成 `~`；命令输出与搜索匹配内容是纯显示，去掉 workspace 前缀变成相对路径，再把 home 换成 `~`（从输出里选中复制得到的也是缩写后的文字）；成员行文件名本来只显示最后两段，不变。复制、打开文件仍用原文 |
 | `expandStyle` | `rail` / `card`（界面名 竖线 / 卡片） | 仅 `mergeTools`；关闭时隐藏 |
 | `thinking` | `grouped` / `separate` | 仅 `mergeTools`；关闭时置灰 |
 | `turnFold` | `keep` / `final`（界面名 保留全部回复段落 / 完成后只留最后回复） | 仅 `mergeTools`；关闭时置灰 |

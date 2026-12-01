@@ -121,7 +121,7 @@ function splitDetail(call: ToolCallTimelineItem, paths: PathDisplay): { head: De
     case "shell":
       return {
         head: detail.command ? headOf(`$ ${detail.command}`, `$ ${paths.text(detail.command)}`) : null,
-        body: textSection(undefined, detail.output),
+        body: textSection(undefined, detail.output && paths.output(detail.output)),
       };
 
     case "read":
@@ -149,7 +149,7 @@ function splitDetail(call: ToolCallTimelineItem, paths: PathDisplay): { head: De
         body: [
           ...textSection("matchedFiles", detail.filePaths?.map((path) => paths.path(path)).join("\n")),
           ...textSection("results", detail.webResults?.map((r) => `${r.title}\n${r.url}`).join("\n\n")),
-          ...textSection("matches", detail.content),
+          ...textSection("matches", detail.content && paths.output(detail.content)),
         ],
       };
     }

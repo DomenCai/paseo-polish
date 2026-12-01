@@ -5,15 +5,17 @@ import { homeDirectoryRpc } from "../../shared/home";
 /**
  * 工作行与调用详情里的路径显示（对照 better-paseo）：
  * - 文件路径：在 workspace 目录内显示相对路径，否则 home 下显示 ~/…，其余原样；
- * - 命令等自由文本：只把 home 前缀换成 ~（相对化会改变命令含义）。
+ * - 命令等自由文本：只把 home 前缀换成 ~（相对化会改变命令含义）；
+ * - 命令与搜索的输出：纯显示，去掉 workspace 前缀变成相对路径，再把 home 换成 ~。
  * 只改显示，复制和打开文件仍用原始绝对路径。只处理 POSIX 路径。
  */
 export interface PathDisplay {
   path(path: string): string;
   text(text: string): string;
+  output(text: string): string;
 }
 
-const IDENTITY: PathDisplay = { path: (path) => path, text: (text) => text };
+const IDENTITY: PathDisplay = { path: (path) => path, text: (text) => text, output: (text) => text };
 
 function trimSlash(path: string): string {
   return path.length > 1 ? path.replace(/\/+$/, "") : path;
@@ -40,6 +42,12 @@ export function displayPath(path: string, workspace: string | undefined, home: s
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** 去掉文本里出现的「workspace/」前缀，路径变成相对 workspace 的写法。 */
+export function relativizeIn(text: string, workspace: string | undefined): string {
+  if (!workspace || workspace === "/") return text;
+  return text.replace(new RegExp(`${escapeRegExp(workspace)}/`, "g"), "");
 }
 
 /** 把文本里出现的 home 前缀换成 ~；要求前缀后面是 / 或路径之外的字符，避免 /Users/ab 误伤 /Users/abc。 */
@@ -107,6 +115,7 @@ export function usePathDisplay(agentId: string, enabled: boolean): PathDisplay {
     return {
       path: (path) => displayPath(path, workspace, home),
       text: (text) => shortenHomeIn(text, home),
+      output: (text) => shortenHomeIn(relativizeIn(text, workspace), home),
     };
   }, [enabled, directory, home]);
 }
