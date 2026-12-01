@@ -3,10 +3,8 @@ import { getObservedReasoningDurationMs } from "./expansion";
 import {
   accumulateToolCall,
   cachedItemTextFingerprint,
+  countTurnParts,
   createEmptyCounts,
-  describeCurrentStep,
-  formatTurnSummary,
-  formatWorkSummary,
 } from "./summary";
 import type {
   AssistantRoleRecord,
@@ -150,8 +148,7 @@ function buildWorkGroup(
     turnKey,
     members,
     status,
-    currentStep: hasRunning && activeStepMember ? describeCurrentStep(activeStepMember) : null,
-    summaryText: formatWorkSummary(counts),
+    activeStep: hasRunning ? activeStepMember : null,
     failedCount: counts.failedCount,
     reasoningOnly: !hasTool,
   };
@@ -327,8 +324,7 @@ function sameWorkGroup(a: WorkGroup, b: WorkGroup): boolean {
   if (
     a.key !== b.key ||
     a.status !== b.status ||
-    a.currentStep !== b.currentStep ||
-    a.summaryText !== b.summaryText ||
+    a.activeStep?.key !== b.activeStep?.key ||
     a.failedCount !== b.failedCount ||
     a.reasoningOnly !== b.reasoningOnly ||
     a.members.length !== b.members.length
@@ -361,7 +357,6 @@ function sameFoldedTurnPart(a: FoldedTurnPart, b: FoldedTurnPart): boolean {
 function sameFoldedTurn(a: FoldedTurn, b: FoldedTurn): boolean {
   if (
     a.key !== b.key ||
-    a.summaryText !== b.summaryText ||
     a.failedCount !== b.failedCount ||
     a.parts.length !== b.parts.length
   ) {
@@ -459,12 +454,10 @@ export function compileGroupingModel(input: {
     if (canFoldTurn && foldableEntries.length > 0) {
       let emittedTurnHead = false;
       const segmented = segmentRange(agentId, turn.turnKey, foldableEntries, prefs);
-      const { text: summaryText, failedCount } = formatTurnSummary(segmented.parts);
       const foldedTurn: FoldedTurn = {
         kind: "folded_turn",
         key: turn.turnKey,
-        summaryText,
-        failedCount,
+        failedCount: countTurnParts(segmented.parts).failedCount,
         parts: segmented.parts,
       };
       turnsByKey.set(foldedTurn.key, foldedTurn);

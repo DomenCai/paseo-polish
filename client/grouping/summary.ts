@@ -1,4 +1,5 @@
 import type { ToolCallDetail, ToolCallTimelineItem } from "@getpaseo/protocol/agent-types";
+import type { Translate } from "../i18n";
 import type { FoldedTurnPart, WorkMember } from "./types";
 
 const SEARCH_NAME_PATTERN = /(?:^|[_.:/])(?:web_search|llm_context|grep|glob|search)$/i;
@@ -46,86 +47,69 @@ export function accumulateToolCall(counts: WorkCounts, call: ToolCallTimelineIte
   }
 }
 
-function plural(count: number, singular: string, pluralWord: string): string {
-  return `${count} ${count === 1 ? singular : pluralWord}`;
-}
-
 function capitalize(text: string): string {
   return text ? `${text[0]!.toUpperCase()}${text.slice(1)}` : text;
 }
 
-function buildActionParts(counts: WorkCounts): string[] {
+function buildActionParts(counts: WorkCounts, t: Translate): string[] {
   const parts: string[] = [];
-  if (counts.editedFiles.size > 0) {
-    parts.push(`edited ${plural(counts.editedFiles.size, "file", "files")}`);
-  }
-  if (counts.commandCount > 0) {
-    parts.push(`ran ${plural(counts.commandCount, "command", "commands")}`);
-  }
-  if (counts.readFiles.size > 0) {
-    parts.push(`read ${plural(counts.readFiles.size, "file", "files")}`);
-  }
-  if (counts.searchCount > 0) {
-    parts.push(`searched ${plural(counts.searchCount, "time", "times")}`);
-  }
-  if (counts.otherToolCount > 0) {
-    parts.push(`used ${plural(counts.otherToolCount, "tool", "tools")}`);
-  }
+  if (counts.editedFiles.size > 0) parts.push(t("work.editedFiles", { count: counts.editedFiles.size }));
+  if (counts.commandCount > 0) parts.push(t("work.commands", { count: counts.commandCount }));
+  if (counts.readFiles.size > 0) parts.push(t("work.readFiles", { count: counts.readFiles.size }));
+  if (counts.searchCount > 0) parts.push(t("work.searches", { count: counts.searchCount }));
+  if (counts.otherToolCount > 0) parts.push(t("work.otherTools", { count: counts.otherToolCount }));
   return parts;
 }
 
-/** 生成工作组完成后的汇总文案，如 “Ran 5 commands, read 3 files”。 */
-export function formatWorkSummary(counts: WorkCounts): string {
-  const parts = buildActionParts(counts);
-  if (parts.length === 0) {
-    if (counts.thoughtCount > 0) return "Thought";
-    return "Worked";
+/** 统计一组成员（工具调用 + 思考）。 */
+export function countMembers(members: readonly WorkMember[]): WorkCounts {
+  const counts = createEmptyCounts();
+  for (const member of members) {
+    if (member.kind === "tool_call") accumulateToolCall(counts, member.call);
+    else counts.thoughtCount += 1;
   }
-  return capitalize(parts.join(", "));
+  return counts;
 }
 
-/** 生成轮次折叠（只留最后回复）的汇总文案，如 “Worked · edited 2 files, ran 5 commands”。 */
-export function formatTurnSummary(parts: readonly FoldedTurnPart[]): {
-  text: string;
-  failedCount: number;
-} {
+/** 生成工作组完成后的汇总文案，如 “Ran 5 commands, read 3 files”。 */
+export function formatWorkSummary(counts: WorkCounts, t: Translate): string {
+  const parts = buildActionParts(counts, t);
+  if (parts.length === 0) return t(counts.thoughtCount > 0 ? "work.thought" : "work.worked");
+  return capitalize(parts.join(t("work.separator")));
+}
+
+/** 统计折叠轮次里的工作、思考与中间回复。 */
+export function countTurnParts(parts: readonly FoldedTurnPart[]): WorkCounts {
   const counts = createEmptyCounts();
   for (const part of parts) {
     if (part.kind === "work_group") {
-      for (const member of part.members) {
-        if (member.kind === "tool_call") accumulateToolCall(counts, member.call);
-        else counts.thoughtCount += 1;
-      }
+      const groupCounts = countMembers(part.members);
+      for (const file of groupCounts.editedFiles) counts.editedFiles.add(file);
+      for (const file of groupCounts.readFiles) counts.readFiles.add(file);
+      counts.commandCount += groupCounts.commandCount;
+      counts.searchCount += groupCounts.searchCount;
+      counts.otherToolCount += groupCounts.otherToolCount;
+      counts.thoughtCount += groupCounts.thoughtCount;
+      counts.failedCount += groupCounts.failedCount;
     } else if (part.kind === "thinking") {
       counts.thoughtCount += 1;
-    } else if (part.kind === "assistant_message") {
+    } else {
       counts.intermediateReplyCount += 1;
     }
   }
+  return counts;
+}
 
-  const actionParts = buildActionParts(counts);
-  if (actionParts.length > 0) {
-    return {
-      text: `Worked · ${actionParts.join(", ")}`,
-      failedCount: counts.failedCount,
-    };
-  }
-  if (counts.thoughtCount > 0 && counts.intermediateReplyCount > 0) {
-    return {
-      text: `Worked · thought, ${plural(counts.intermediateReplyCount, "update", "updates")}`,
-      failedCount: counts.failedCount,
-    };
-  }
+/** 生成轮次折叠（只留最后回复）的汇总文案，如 “Worked · edited 2 files, ran 5 commands”。 */
+export function formatTurnSummary(counts: WorkCounts, t: Translate): string {
+  const actionParts = buildActionParts(counts, t);
+  if (actionParts.length > 0) return t("turn.actions", { actions: actionParts.join(t("work.separator")) });
   if (counts.intermediateReplyCount > 0) {
-    return {
-      text: `Worked · ${plural(counts.intermediateReplyCount, "intermediate reply", "intermediate replies")}`,
-      failedCount: counts.failedCount,
-    };
+    return counts.thoughtCount > 0
+      ? t("turn.thoughtAndUpdates", { count: counts.intermediateReplyCount })
+      : t("turn.replies", { count: counts.intermediateReplyCount });
   }
-  if (counts.thoughtCount > 0) {
-    return { text: "Thought", failedCount: counts.failedCount };
-  }
-  return { text: "Worked", failedCount: counts.failedCount };
+  return t(counts.thoughtCount > 0 ? "work.thought" : "work.worked");
 }
 
 export function shortPath(filePath: string): string {
@@ -161,47 +145,47 @@ function withSingleEllipsis(text: string): string {
 }
 
 /** 运行中组头显示的“当前步骤”文案。 */
-export function describeCurrentStep(member: WorkMember): string {
+export function describeCurrentStep(member: WorkMember, t: Translate): string {
   if (member.kind === "reasoning") {
-    return "Thinking…";
+    return t("work.thinking");
   }
   const { call } = member;
   const detail = call.detail;
   switch (detail.type) {
     case "shell":
       return detail.command
-        ? withSingleEllipsis(`Running ${singleLine(detail.command, 56, false)}`)
-        : "Running command…";
+        ? withSingleEllipsis(t("step.running", { target: singleLine(detail.command, 56, false) }))
+        : t("step.runningCommand");
     case "read":
-      return detail.filePath ? withSingleEllipsis(`Reading ${shortPath(detail.filePath)}`) : "Reading file…";
+      return detail.filePath ? withSingleEllipsis(t("step.reading", { path: shortPath(detail.filePath) })) : t("step.readingFile");
     case "edit":
-      return detail.filePath ? withSingleEllipsis(`Editing ${shortPath(detail.filePath)}`) : "Editing file…";
+      return detail.filePath ? withSingleEllipsis(t("step.editing", { path: shortPath(detail.filePath) })) : t("step.editingFile");
     case "write":
-      return detail.filePath ? withSingleEllipsis(`Writing ${shortPath(detail.filePath)}`) : "Writing file…";
+      return detail.filePath ? withSingleEllipsis(t("step.writing", { path: shortPath(detail.filePath) })) : t("step.writingFile");
     case "search":
       return detail.query
-        ? withSingleEllipsis(`Searching "${singleLine(detail.query, 44, true)}"`)
-        : "Searching…";
+        ? withSingleEllipsis(t("step.searching", { query: singleLine(detail.query, 44, true) }))
+        : t("step.searchingAny");
     case "fetch":
       return detail.url
-        ? withSingleEllipsis(`Fetching ${singleLine(detail.url, 48, false)}`)
-        : "Fetching URL…";
+        ? withSingleEllipsis(t("step.fetching", { url: singleLine(detail.url, 48, false) }))
+        : t("step.fetchingUrl");
     case "worktree_setup":
       return detail.branchName
-        ? withSingleEllipsis(`Setting up ${detail.branchName}`)
-        : "Setting up worktree…";
+        ? withSingleEllipsis(t("step.settingUp", { branch: detail.branchName }))
+        : t("step.settingUpWorktree");
     case "sub_agent":
       return detail.description
         ? withSingleEllipsis(singleLine(detail.description, 56, false))
-        : withSingleEllipsis(`Running ${detail.subAgentType || "sub-agent"}`);
+        : withSingleEllipsis(t("step.running", { target: detail.subAgentType || t("step.subAgent") }));
     case "plan":
-      return "Updating plan…";
+      return t("step.updatingPlan");
     case "plain_text":
       return detail.label
         ? withSingleEllipsis(singleLine(detail.label, 56, false))
-        : withSingleEllipsis(`Running ${call.name}`);
+        : withSingleEllipsis(t("step.running", { target: call.name }));
     case "unknown":
-      return withSingleEllipsis(`Running ${call.name}`);
+      return withSingleEllipsis(t("step.running", { target: call.name }));
   }
 }
 
@@ -221,17 +205,17 @@ export function toolRowLabel(info: ToolRowPresentation): string {
 }
 
 /** 单条工具调用的紧凑展示文案（组内展开行、失败行、详情弹窗标题共用）。 */
-export function describeToolCall(call: ToolCallTimelineItem): ToolRowPresentation {
+export function describeToolCall(call: ToolCallTimelineItem, t: Translate): ToolRowPresentation {
   const detail: ToolCallDetail = call.detail;
   switch (detail.type) {
     case "shell": {
       const exitMeta =
         typeof detail.exitCode === "number" && detail.exitCode !== 0
-          ? `exit ${detail.exitCode}`
+          ? t("tool.exitCode", { code: detail.exitCode })
           : null;
       return {
         icon: "Terminal",
-        verb: "Run",
+        verb: t("tool.run"),
         target: singleLine(detail.command || call.name, 72),
         meta: exitMeta,
         description: null,
@@ -246,7 +230,7 @@ export function describeToolCall(call: ToolCallTimelineItem): ToolRowPresentatio
           : null;
       return {
         icon: "FileText",
-        verb: "Read",
+        verb: t("tool.read"),
         target: shortPath(detail.filePath) || call.name,
         meta: range,
         description: null,
@@ -255,7 +239,7 @@ export function describeToolCall(call: ToolCallTimelineItem): ToolRowPresentatio
     case "edit":
       return {
         icon: "Pencil",
-        verb: "Edit",
+        verb: t("tool.edit"),
         target: shortPath(detail.filePath) || call.name,
         meta: null,
         description: null,
@@ -263,7 +247,7 @@ export function describeToolCall(call: ToolCallTimelineItem): ToolRowPresentatio
     case "write":
       return {
         icon: "FilePlus",
-        verb: "Write",
+        verb: t("tool.write"),
         target: shortPath(detail.filePath) || call.name,
         meta: null,
         description: null,
@@ -271,13 +255,13 @@ export function describeToolCall(call: ToolCallTimelineItem): ToolRowPresentatio
     case "search": {
       const meta =
         typeof detail.numMatches === "number"
-          ? plural(detail.numMatches, "match", "matches")
+          ? t("tool.matches", { count: detail.numMatches })
           : typeof detail.numFiles === "number"
-            ? plural(detail.numFiles, "file", "files")
+            ? t("tool.files", { count: detail.numFiles })
             : null;
       return {
         icon: "Search",
-        verb: detail.toolName === "glob" ? "Find" : "Search",
+        verb: t(detail.toolName === "glob" ? "tool.find" : "tool.search"),
         target: singleLine(detail.query || call.name, 64),
         meta,
         description: null,
@@ -286,7 +270,7 @@ export function describeToolCall(call: ToolCallTimelineItem): ToolRowPresentatio
     case "fetch":
       return {
         icon: "Globe",
-        verb: "Fetch",
+        verb: t("tool.fetch"),
         target: singleLine(detail.url || call.name, 64),
         meta: typeof detail.code === "number" ? String(detail.code) : null,
         description: null,
@@ -294,7 +278,7 @@ export function describeToolCall(call: ToolCallTimelineItem): ToolRowPresentatio
     case "worktree_setup":
       return {
         icon: "GitBranch",
-        verb: "Worktree",
+        verb: t("tool.worktree"),
         target: detail.branchName || shortPath(detail.worktreePath) || call.name,
         meta: null,
         description: null,
@@ -302,16 +286,16 @@ export function describeToolCall(call: ToolCallTimelineItem): ToolRowPresentatio
     case "sub_agent":
       return {
         icon: "Bot",
-        verb: detail.subAgentType || "Agent",
+        verb: detail.subAgentType || t("tool.agent"),
         target: singleLine(detail.description || call.name, 64),
-        meta: detail.actions?.length ? plural(detail.actions.length, "step", "steps") : null,
+        meta: detail.actions?.length ? t("tool.steps", { count: detail.actions.length }) : null,
         description: detail.description ? singleLine(detail.description, 72) : null,
       };
     case "plan":
       return {
         icon: "ListChecks",
-        verb: "Plan",
-        target: singleLine(detail.text, 64) || "Plan",
+        verb: t("tool.plan"),
+        target: singleLine(detail.text, 64),
         meta: null,
         description: null,
       };
@@ -361,13 +345,13 @@ export function formatErrorText(error: unknown): string {
   }
 }
 
-export function formatDurationMs(durationMs: number | null): string | null {
+export function formatDurationMs(durationMs: number | null, t: Translate): string | null {
   if (durationMs === null || durationMs < 1000) return null;
   const totalSeconds = Math.round(durationMs / 1000);
-  if (totalSeconds < 60) return `${totalSeconds}s`;
+  if (totalSeconds < 60) return t("duration.seconds", { seconds: totalSeconds });
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
-  return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
+  return seconds > 0 ? t("duration.minutesSeconds", { minutes, seconds }) : t("duration.minutes", { minutes });
 }
 
 const fingerprintByItem = new WeakMap<object, string>();

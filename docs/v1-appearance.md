@@ -59,7 +59,7 @@
 
 ### 3. 设置页文案
 
-检查 `client/settings/settings-screen.tsx` 里 V1 相关的文案是否清楚。多语言（`client.i18n`）可选。
+检查 `client/settings/settings-screen.tsx` 里 V1 相关的文案是否清楚。设置页、配色名和工作行文案都是中英双语，资源在 `client/i18n.ts`。
 
 ## 验收
 

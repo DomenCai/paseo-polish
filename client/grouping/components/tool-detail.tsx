@@ -1,10 +1,12 @@
 import React, { useMemo, useState, type RefObject } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
+import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon, Markdown, copyText } from "@getpaseo/plugin/client/ui";
 import type { ToolCallDetail, ToolCallTimelineItem } from "@getpaseo/protocol/agent-types";
 import type { WorkRowColors } from "../../look/colors";
 import type { StyleTokens } from "../../look/tokens";
+import { messages, type Translate } from "../../i18n";
 import { formatErrorText } from "../summary";
 import { ScrollBox } from "./scroll-box";
 
@@ -38,9 +40,12 @@ interface DetailHead {
   text: string;
 }
 
+/** 输出区分段标题，对应翻译键 detail.<label>。 */
+type SectionLabel = "matchedFiles" | "results" | "matches" | "actions" | "log";
+
 /** 输出区的一段：同一调用有多段输出（搜索结果、子任务日志等）时用 label 区分。 */
 type BodySection =
-  | { kind: "text"; label?: string; text: string }
+  | { kind: "text"; label?: SectionLabel; text: string }
   | { kind: "diff"; lines: DiffLine[] }
   | { kind: "markdown"; text: string };
 
@@ -66,9 +71,9 @@ function buildSimpleDiff(oldText: string | undefined, newText: string | undefine
   return lines;
 }
 
-function truncateText(text: string): string {
+function truncateText(text: string, t: Translate): string {
   if (text.length <= MAX_INLINE_CHARS) return text;
-  return `${text.slice(0, MAX_INLINE_CHARS)}\n… (${text.length - MAX_INLINE_CHARS} chars omitted)`;
+  return `${text.slice(0, MAX_INLINE_CHARS)}\n${t("detail.charsOmitted", { count: text.length - MAX_INLINE_CHARS })}`;
 }
 
 function stringifyUnknown(value: unknown): string {
@@ -81,7 +86,7 @@ function stringifyUnknown(value: unknown): string {
   }
 }
 
-function textSection(label: string | undefined, value: string | undefined | null): BodySection[] {
+function textSection(label: SectionLabel | undefined, value: string | undefined | null): BodySection[] {
   return value ? [{ kind: "text", label, text: value }] : [];
 }
 
@@ -118,9 +123,9 @@ function splitDetail(call: ToolCallTimelineItem): { head: DetailHead | null; bod
       return {
         head: { text: detail.query },
         body: [
-          ...textSection("Matched files", detail.filePaths?.join("\n")),
-          ...textSection("Results", detail.webResults?.map((r) => `${r.title}\n${r.url}`).join("\n\n")),
-          ...textSection("Matches", detail.content),
+          ...textSection("matchedFiles", detail.filePaths?.join("\n")),
+          ...textSection("results", detail.webResults?.map((r) => `${r.title}\n${r.url}`).join("\n\n")),
+          ...textSection("matches", detail.content),
         ],
       };
     }
@@ -136,12 +141,12 @@ function splitDetail(call: ToolCallTimelineItem): { head: DetailHead | null; bod
         head: detail.description ? { text: detail.description } : null,
         body: [
           ...textSection(
-            "Actions",
+            "actions",
             detail.actions
               ?.map((action) => `${action.index + 1}. ${action.toolName}${action.summary ? ` — ${action.summary}` : ""}`)
               .join("\n"),
           ),
-          ...textSection("Log", detail.log),
+          ...textSection("log", detail.log),
         ],
       };
 
@@ -180,7 +185,17 @@ export function openFileTarget(call: ToolCallTimelineItem): string | null {
  * SDK 没有打开文件的接口：点图标时转发点击给 HiddenFileLink 里的 Markdown 文件链接，
  * 由 Paseo 自己的文件链接处理在文件面板打开。只在网页端可用（要点 DOM 里的 <a>）。
  */
-export function OpenFileButton({ linkHost, color, hoverColor }: { linkHost: RefObject<View | null>; color: string; hoverColor: string }) {
+export function OpenFileButton({
+  linkHost,
+  label,
+  color,
+  hoverColor,
+}: {
+  linkHost: RefObject<View | null>;
+  label: string;
+  color: string;
+  hoverColor: string;
+}) {
   const [hovered, setHovered] = useState(false);
   const open = () => {
     const host = linkHost.current as unknown as { querySelector(selector: string): { click(): void } | null } | null;
@@ -189,7 +204,7 @@ export function OpenFileButton({ linkHost, color, hoverColor }: { linkHost: RefO
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel="打开文件"
+      accessibilityLabel={label}
       onPress={open}
       onHoverIn={() => setHovered(true)}
       onHoverOut={() => setHovered(false)}
@@ -262,6 +277,7 @@ function HeadBox({
 }
 
 function DiffView({ lines, theme }: { lines: DiffLine[]; theme: PluginTheme }) {
+  const { t } = useTranslation(messages);
   return (
     <View>
       {lines.slice(0, MAX_DIFF_LINES).map((line, index) => {
@@ -281,7 +297,7 @@ function DiffView({ lines, theme }: { lines: DiffLine[]; theme: PluginTheme }) {
       })}
       {lines.length > MAX_DIFF_LINES ? (
         <Text style={[styles.sectionLabel, { color: theme.colors.foregroundMuted }]}>
-          … {lines.length - MAX_DIFF_LINES} more lines
+          {t("detail.moreLines", { count: lines.length - MAX_DIFF_LINES })}
         </Text>
       ) : null}
     </View>
@@ -289,13 +305,14 @@ function DiffView({ lines, theme }: { lines: DiffLine[]; theme: PluginTheme }) {
 }
 
 function BodySectionView({ section, theme }: { section: BodySection; theme: PluginTheme }) {
-  const truncated = useMemo(() => (section.kind === "text" ? truncateText(section.text) : ""), [section]);
+  const { t } = useTranslation(messages);
+  const truncated = useMemo(() => (section.kind === "text" ? truncateText(section.text, t) : ""), [section, t]);
   if (section.kind === "diff") return <DiffView lines={section.lines} theme={theme} />;
   if (section.kind === "markdown") return <Markdown>{section.text}</Markdown>;
   return (
     <View>
       {section.label ? (
-        <Text style={[styles.sectionLabel, { color: theme.colors.foregroundMuted }]}>{section.label}</Text>
+        <Text style={[styles.sectionLabel, { color: theme.colors.foregroundMuted }]}>{t(`detail.${section.label}`)}</Text>
       ) : null}
       <Text selectable style={[styles.mono, { color: theme.colors.foreground, fontFamily: MONO_FONT }]}>
         {truncated}
@@ -309,6 +326,7 @@ function BodySectionView({ section, theme }: { section: BodySection; theme: Plug
  * 命令（路径、查询）固定在顶部的细框里，带很弱的底色；输出在下面，无框无底色，超出限高时只有输出区滚动。
  */
 export function ToolDetailView({ call, theme, tokens, colors, unbounded }: ToolDetailViewProps) {
+  const { t } = useTranslation(messages);
   const { head, body } = useMemo(() => splitDetail(call), [call]);
   const errorText = call.status === "failed" ? formatErrorText(call.error) : "";
   const radius = Math.max(6, tokens.controlRadius - 2);
@@ -331,7 +349,7 @@ export function ToolDetailView({ call, theme, tokens, colors, unbounded }: ToolD
           </View>
         </ScrollBox>
       ) : call.status === "running" ? (
-        <Text style={[styles.sectionLabel, { color: theme.colors.foregroundMuted }]}>Running…</Text>
+        <Text style={[styles.sectionLabel, { color: theme.colors.foregroundMuted }]}>{t("detail.running")}</Text>
       ) : null}
     </View>
   );

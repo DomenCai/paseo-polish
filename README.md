@@ -26,6 +26,7 @@ shared/preferences.ts        全部设置项的唯一来源
 client/preferences-store.ts  组件外读取偏好：getPreferences / subscribePreferences
 client/settings/             设置页（已写好全部选项）
 client/look/tokens.ts        排版风格的预设与形态 token，CSS 层和插件自绘行共用的唯一来源
+client/i18n.ts               界面文案（英文基准 + 中文），设置页、配色名与工作行共用
 client/look/colors.ts        颜色解析与工作行配色（正文色降透明度）
 client/appearance/           V1
 client/grouping/             V2

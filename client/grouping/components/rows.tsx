@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Animated, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
-import type { PluginTimelineItemProps } from "@getpaseo/plugin/client";
+import { useTranslation, type PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { Icon, Markdown, Modal } from "@getpaseo/plugin/client/ui";
 import type { ToolCallTimelineItem } from "@getpaseo/protocol/agent-types";
 import { z } from "zod";
@@ -11,10 +11,15 @@ import type { Preferences } from "../../../shared/preferences";
 import { getPreferences, subscribePreferences } from "../../preferences-store";
 import { setExpanded, useExpanded } from "../expansion";
 import { getActiveReplicaManager, useReplicaRow } from "../replica";
+import { messages } from "../../i18n";
 import {
+  countMembers,
+  countTurnParts,
   describeCurrentStep,
   describeToolCall,
   formatDurationMs,
+  formatTurnSummary,
+  formatWorkSummary,
   singleLine,
   stripInlineMarkdown,
   toolRowLabel,
@@ -147,7 +152,8 @@ function MemberToolRow({
   const [expanded, toggleExpanded] = useExpanded(agentId, rowKey);
   const [hovered, setHovered] = useState(false);
 
-  const info = describeToolCall(call);
+  const { t } = useTranslation(messages);
+  const info = describeToolCall(call, t);
   const label = toolRowLabel(info);
   const isRunning = call.status === "running";
   const isFailed = call.status === "failed";
@@ -207,11 +213,16 @@ function MemberToolRow({
           ) : null}
           {isFailed && !layout.showIcon ? (
             <Text numberOfLines={1} style={[styles.memberMeta, { color: theme.colors.statusDanger }]}>
-              failed
+              {t("work.failed")}
             </Text>
           ) : null}
           {fileTarget ? (
-            <OpenFileButton linkHost={fileLinkHost} color={colors.text} hoverColor={colors.textActive} />
+            <OpenFileButton
+              linkHost={fileLinkHost}
+              label={t("detail.openFile")}
+              color={colors.text}
+              hoverColor={colors.textActive}
+            />
           ) : null}
           <Icon name={expanded && !compact ? "ChevronDown" : "ChevronRight"} size={12} color={textColor} />
         </Pressable>
@@ -254,13 +265,14 @@ function MemberReasoningRow({
 }) {
   const [expanded, toggleExpanded] = useExpanded(agentId, member.key);
   const [hovered, setHovered] = useState(false);
+  const { t } = useTranslation(messages);
 
-  const duration = formatDurationMs(member.durationMs);
+  const duration = formatDurationMs(member.durationMs, t);
   const label = member.streaming
-    ? "Thinking…"
+    ? t("work.thinking")
     : duration
-      ? `Thought for ${duration}`
-      : "Thought";
+      ? t("work.thoughtFor", { duration })
+      : t("work.thought");
   const preview = singleLine(stripInlineMarkdown(member.text), 72);
   const textColor = hovered || expanded ? colors.textActive : colors.text;
 
@@ -355,12 +367,15 @@ function WorkGroupBlock({
   const [expanded, toggleExpanded] = useExpanded(agentId, group.key);
   const [hovered, setHovered] = useState(false);
   const isRunning = group.status === "running";
+  const { t } = useTranslation(messages);
   const headerText = isRunning
-    ? (group.currentStep ?? "Working…")
-    : group.summaryText;
+    ? group.activeStep
+      ? describeCurrentStep(group.activeStep, t)
+      : t("work.working")
+    : formatWorkSummary(countMembers(group.members), t);
 
   const failureBadge =
-    !isRunning && group.failedCount > 0 ? `${group.failedCount} failed` : null;
+    !isRunning && group.failedCount > 0 ? t("work.failedCount", { count: group.failedCount }) : null;
   const colors = workRowColors(theme);
   const textColor = hovered || expanded || isRunning ? colors.textActive : colors.text;
 
@@ -448,13 +463,14 @@ function ThinkingBlock({
 }) {
   const [expanded, toggleExpanded] = useExpanded(agentId, group.key);
   const [hovered, setHovered] = useState(false);
+  const { t } = useTranslation(messages);
 
-  const duration = formatDurationMs(group.durationMs);
+  const duration = formatDurationMs(group.durationMs, t);
   const label = group.streaming
-    ? "Thinking…"
+    ? t("work.thinking")
     : duration
-      ? `Thought for ${duration}`
-      : "Thought";
+      ? t("work.thoughtFor", { duration })
+      : t("work.thought");
   const colors = workRowColors(theme);
   const textColor = hovered || (expanded && !inert) || group.streaming ? colors.textActive : colors.text;
 
@@ -521,6 +537,7 @@ function FoldedTurnBlock({
 }) {
   const [expanded, toggleExpanded] = useExpanded(agentId, turn.key);
   const [hovered, setHovered] = useState(false);
+  const { t } = useTranslation(messages);
   const colors = workRowColors(theme);
   const textColor = hovered || expanded ? colors.textActive : colors.text;
 
@@ -542,11 +559,11 @@ function FoldedTurnBlock({
         ]}
       >
         <Text numberOfLines={1} style={[styles.summaryText, { color: textColor }]}>
-          {turn.summaryText}
+          {formatTurnSummary(countTurnParts(turn.parts), t)}
         </Text>
         {turn.failedCount > 0 ? (
           <Text numberOfLines={1} style={[styles.failureTag, { color: theme.colors.statusDanger }]}>
-            · {turn.failedCount} failed
+            · {t("work.failedCount", { count: turn.failedCount })}
           </Text>
         ) : null}
         <Icon name={expanded ? "ChevronDown" : "ChevronRight"} size={13} color={textColor} />
@@ -636,15 +653,13 @@ export function WorkGroupRenderer({
       call,
       timestampMs: Date.now(),
     };
-    const info = describeToolCall(call);
     const fallbackGroup: WorkGroup = {
       kind: "work_group",
       key: item.data.groupKey,
       turnKey: "",
       members: [member],
       status: call.status === "running" ? "running" : call.status === "failed" ? "failed" : "completed",
-      currentStep: call.status === "running" ? describeCurrentStep(member) : null,
-      summaryText: info.target ? `${info.verb} ${info.target}` : info.verb,
+      activeStep: call.status === "running" ? member : null,
       failedCount: call.status === "failed" ? 1 : 0,
       reasoningOnly: false,
     };

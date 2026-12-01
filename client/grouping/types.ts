@@ -48,9 +48,8 @@ export interface WorkGroup {
   turnKey: string;
   members: WorkMember[];
   status: "running" | "completed" | "failed";
-  /** 运行中当前步骤（取最新 running 成员，或末尾流式思考）。 */
-  currentStep: string | null;
-  summaryText: string;
+  /** 运行中当前步骤对应的成员（最新 running 成员，或末尾流式思考）；文案在渲染时按语言生成。 */
+  activeStep: WorkMember | null;
   failedCount: number;
   /** 仅含思考而无工具调用（例如 thinking=grouped 且中间穿插仅思考段）。 */
   reasoningOnly: boolean;
@@ -79,7 +78,6 @@ export type FoldedTurnPart =
 export interface FoldedTurn {
   kind: "folded_turn";
   key: string;
-  summaryText: string;
   failedCount: number;
   parts: FoldedTurnPart[];
 }
