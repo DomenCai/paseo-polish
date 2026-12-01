@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useMemo, useState, type RefObject } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, Markdown, copyText } from "@getpaseo/plugin/client/ui";
@@ -177,32 +177,38 @@ export function openFileTarget(call: ToolCallTimelineItem): string | null {
 
 /**
  * 成员行右侧的「打开文件」图标，对照原生 Read / Edit / Write 行悬停时的按钮。
- * SDK 没有打开文件的接口：这里渲染一条隐藏的 Markdown 文件链接，点图标时转发点击给它，
+ * SDK 没有打开文件的接口：点图标时转发点击给 HiddenFileLink 里的 Markdown 文件链接，
  * 由 Paseo 自己的文件链接处理在文件面板打开。只在网页端可用（要点 DOM 里的 <a>）。
  */
-export function OpenFileButton({ target, color, hoverColor }: { target: string; color: string; hoverColor: string }) {
-  const linkHost = useRef<View>(null);
+export function OpenFileButton({ linkHost, color, hoverColor }: { linkHost: RefObject<View | null>; color: string; hoverColor: string }) {
   const [hovered, setHovered] = useState(false);
   const open = () => {
     const host = linkHost.current as unknown as { querySelector(selector: string): { click(): void } | null } | null;
     host?.querySelector("a")?.click();
   };
   return (
-    <>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="打开文件"
-        onPress={open}
-        onHoverIn={() => setHovered(true)}
-        onHoverOut={() => setHovered(false)}
-        hitSlop={6}
-      >
-        <Icon name="FileSymlink" size={14} color={hovered ? hoverColor : color} />
-      </Pressable>
-      <View ref={linkHost} style={styles.hiddenLink}>
-        <Markdown>{`[open](<${target}>)`}</Markdown>
-      </View>
-    </>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="打开文件"
+      onPress={open}
+      onHoverIn={() => setHovered(true)}
+      onHoverOut={() => setHovered(false)}
+      hitSlop={6}
+    >
+      <Icon name="FileSymlink" size={14} color={hovered ? hoverColor : color} />
+    </Pressable>
+  );
+}
+
+/**
+ * OpenFileButton 转发点击的隐藏文件链接。必须放在行的 Pressable 外面：
+ * 转发的 click 会沿 DOM 冒泡，落在行 Pressable 里会顺带触发它的 onPress，把行展开或收起。
+ */
+export function HiddenFileLink({ target, ref }: { target: string; ref: RefObject<View | null> }) {
+  return (
+    <View ref={ref} style={styles.hiddenLink}>
+      <Markdown>{`[open](<${target}>)`}</Markdown>
+    </View>
   );
 }
 

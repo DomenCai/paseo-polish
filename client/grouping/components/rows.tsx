@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useSyncExternalStore } from "react";
+import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Animated, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginTimelineItemProps } from "@getpaseo/plugin/client";
@@ -27,7 +27,7 @@ import type {
 } from "../types";
 import { ScrollBox } from "./scroll-box";
 import { ShimmerText } from "./shimmer-text";
-import { OpenFileButton, ToolDetailView, openFileTarget } from "./tool-detail";
+import { HiddenFileLink, OpenFileButton, ToolDetailView, openFileTarget } from "./tool-detail";
 
 // --- Renderer Payload Schemas ----------------------------------------------
 
@@ -153,6 +153,7 @@ function MemberToolRow({
   const isFailed = call.status === "failed";
   // 打开文件的图标只在网页端悬停时出现（对照原生），实现上依赖点击 DOM 里的链接
   const fileTarget = Platform.OS === "web" && !compact && hovered ? openFileTarget(call) : null;
+  const fileLinkHost = useRef<View>(null);
 
   const handlePress = () => {
     if (compact) setExpanded(agentId, rowKey, true);
@@ -169,46 +170,53 @@ function MemberToolRow({
         layout.dividerColor ? { borderTopWidth: 1, borderTopColor: layout.dividerColor } : null,
       ]}
     >
-      <Pressable
-        accessibilityRole="button"
-        hitSlop={memberHitSlop(compact, tokens)}
-        onPress={handlePress}
-        onHoverIn={() => setHovered(true)}
-        onHoverOut={() => setHovered(false)}
-        style={[
-          styles.memberHeader,
-          {
-            minHeight: tokens.memberRowHeight,
-            borderRadius: Math.max(4, tokens.controlRadius - 2),
-            backgroundColor: hovered ? colors.hoverFill : "transparent",
-          },
-        ]}
+      {/* 悬停放在普通 View 上（Paseo docs/hover.md 的写法）：行里嵌着打开文件的 Pressable，
+          若悬停挂在外层 Pressable 上，鼠标移到图标时外层会先触发 hover out，图标随即卸载、点不到。 */}
+      <View
+        style={styles.memberHoverTarget}
+        onPointerEnter={() => setHovered(true)}
+        onPointerLeave={() => setHovered(false)}
       >
-        {layout.showIcon ? (
-          <Icon
-            name={isFailed ? "AlertCircle" : info.icon}
-            size={13}
-            color={isFailed ? theme.colors.statusDanger : textColor}
-          />
-        ) : null}
-        <ShimmerText active={isRunning} numberOfLines={1} style={[styles.memberLabel, { color: textColor }]}>
-          {label}
-        </ShimmerText>
-        {info.meta ? (
-          <Text numberOfLines={1} style={[styles.memberMeta, { color: textColor }]}>
-            {info.meta}
-          </Text>
-        ) : null}
-        {isFailed && !layout.showIcon ? (
-          <Text numberOfLines={1} style={[styles.memberMeta, { color: theme.colors.statusDanger }]}>
-            failed
-          </Text>
-        ) : null}
-        {fileTarget ? (
-          <OpenFileButton target={fileTarget} color={colors.text} hoverColor={colors.textActive} />
-        ) : null}
-        <Icon name={expanded && !compact ? "ChevronDown" : "ChevronRight"} size={12} color={textColor} />
-      </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          hitSlop={memberHitSlop(compact, tokens)}
+          onPress={handlePress}
+          style={[
+            styles.memberHeader,
+            {
+              minHeight: tokens.memberRowHeight,
+              borderRadius: Math.max(4, tokens.controlRadius - 2),
+              backgroundColor: hovered ? colors.hoverFill : "transparent",
+            },
+          ]}
+        >
+          {layout.showIcon ? (
+            <Icon
+              name={isFailed ? "AlertCircle" : info.icon}
+              size={13}
+              color={isFailed ? theme.colors.statusDanger : textColor}
+            />
+          ) : null}
+          <ShimmerText active={isRunning} numberOfLines={1} style={[styles.memberLabel, { color: textColor }]}>
+            {label}
+          </ShimmerText>
+          {info.meta ? (
+            <Text numberOfLines={1} style={[styles.memberMeta, { color: textColor }]}>
+              {info.meta}
+            </Text>
+          ) : null}
+          {isFailed && !layout.showIcon ? (
+            <Text numberOfLines={1} style={[styles.memberMeta, { color: theme.colors.statusDanger }]}>
+              failed
+            </Text>
+          ) : null}
+          {fileTarget ? (
+            <OpenFileButton linkHost={fileLinkHost} color={colors.text} hoverColor={colors.textActive} />
+          ) : null}
+          <Icon name={expanded && !compact ? "ChevronDown" : "ChevronRight"} size={12} color={textColor} />
+        </Pressable>
+        {fileTarget ? <HiddenFileLink target={fileTarget} ref={fileLinkHost} /> : null}
+      </View>
 
       {!compact && expanded ? (
         <View style={styles.memberDetailInline}>
@@ -796,6 +804,9 @@ const styles = StyleSheet.create({
   },
   memberItem: {
     width: "100%",
+  },
+  memberHoverTarget: {
+    position: "relative",
   },
   memberHeader: {
     flexDirection: "row",
