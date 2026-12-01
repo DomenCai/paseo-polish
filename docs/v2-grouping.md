@@ -77,6 +77,21 @@
   - 触发宿主 transformer 重算次数：`0` 次。
 - **宿主重算触发**：仅当 `structuralSignature`（组结构、分页合并、文本缺口追平或轮次完成折叠状态）变化时按 80ms 节流触发一次 $O(N)$ 重算。
 
+## 工作行样式（2026-12-01 定稿，待实现）
+
+规格见 design.md「插件分组 → 工作组展开后」和「工作行的字号与颜色」。落到 `components/rows.tsx`、`summary.ts`、`client/look/tokens.ts`：
+
+- **字号**：组头、成员行、思考行、轮次摘要、失败行、Show more（`clamped.tsx`）统一 14px；右侧元信息 12px。现有的 13 / 12.5 / 11.5 / 12px 全部收掉。
+- **字重**：成员行动词去掉 `fontWeight: "500"`，和对象同字重。
+- **颜色**：文字用 `theme.colors.foreground` 降透明度（暗色约 55%，亮色约 60%），hover / 展开时变成 `foreground`；动词、对象、元信息、图标、`›` 同一颜色；`statusDanger` 只用在失败图标和失败标记上。不再用 `foregroundMuted`。
+- **展开容器**：按骨架分两种，取值放进 `SkeletonTokens`（比如加一个展开样式字段），不在组件里判断骨架名。
+  - `card`（Claude）：透明底、1px 细边框（颜色同 CSS 层的细边）、`controlRadius` 圆角，成员行之间 hairline 分隔线，成员行不显示图标。
+  - `rail`（T3、Blue Topaz）：无底无框，左侧一条 1px 细竖线，成员行带 13px 图标。
+  - 两种都去掉现在的 `surface1` 填充底色。三层展开里第三层的调用详情（命令输出、diff 等代码块）仍可保留 `surface1` 底，它是内容不是容器。
+- **成员行文字**：有 `detail.description` 时显示描述，否则「动词 + 对象」。Paseo 0.18.2 只有 `sub_agent` 带 `description`，`shell` 没有（见 design.md），所以命令行仍是「Run + 命令」。不要自己从命令里猜描述。
+- **思考标题**：`summary.ts` 生成思考行标题时去掉 Markdown 标记（`**`、`__`、行首 `#`、反引号），现在 Codex 思考会显示成 `**Checking signature deduplication** **Designing determ…**`。
+- 手机端 Modal 里的成员行同样按这套字号和颜色。
+
 ## 已知代价
 
 - 每个打开的会话会额外拉取一次时间线（首屏 150 条）并保持实时订阅；不会扫描未打开的其他会话。
@@ -100,6 +115,7 @@
   - 运行中：组头显示当前步骤；运行中点开后逐条实时追加；完成后没点开的组显示汇总，点开过的保持展开。
   - `thinking` 两种模式、`turnFold` 两种模式、`surfaceFailures` 开关的效果都符合 design.md。
   - 三层展开都能用；滚出屏幕再滚回来，展开状态保持。
+  - 工作行：三套骨架下截图，和 Claude Code、Codex 的展开样式并排对比；字号统一、层级只靠颜色，思考标题不出现 `**`。
   - 展开后页面只有聊天一层竖向滚动；超过 480px 的内容出现 Show more / Show less，重挂后状态保持。
   - 长会话（几百个工具调用）里翻历史不卡、不错位。
 - 切回 `grouping=native` 后，所有插件行消失，原生分组恢复。
