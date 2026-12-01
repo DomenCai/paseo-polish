@@ -84,7 +84,7 @@ export function formatWorkSummary(counts: WorkCounts): string {
   return capitalize(parts.join(", "));
 }
 
-/** 生成 Codex 轮次折叠的汇总文案，如 “Worked · edited 2 files, ran 5 commands”。 */
+/** 生成轮次折叠（只留最后回复）的汇总文案，如 “Worked · edited 2 files, ran 5 commands”。 */
 export function formatTurnSummary(parts: readonly FoldedTurnPart[]): {
   text: string;
   failedCount: number;

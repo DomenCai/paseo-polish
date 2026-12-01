@@ -1,6 +1,6 @@
 import type { Preferences } from "../../shared/preferences";
 import { isDarkColor } from "../look/colors";
-import { SKELETON_TOKENS, type SkeletonTokens } from "../look/tokens";
+import { currentStyleOptions, styleTokens, type StyleTokens } from "../look/tokens";
 
 const STYLE_ID = "polish-css";
 const SCHEME_ATTR = "data-polish-scheme";
@@ -77,6 +77,9 @@ function mdTag(tag: string): string {
   return `:is(${tag}, [data-paseo-markdown-tag="${tag}"])`;
 }
 
+/** 回复里 h1–h6 的字号（px）。正文是 15px，原生标题 24 / 21 / 18 / 17 / 15 / 15 太抢眼。 */
+const HEADING_SIZES = [19, 17, 16, 15, 15, 15] as const;
+
 const tableCell = `:is(th, td, [data-paseo-markdown-tag="th"], [data-paseo-markdown-tag="td"])`;
 
 /**
@@ -90,8 +93,8 @@ const BLUE_TOPAZ_HEADINGS: Record<Scheme, readonly string[]> = {
   light: ["215 84% 29%", "214 80% 31%", "212 76% 33%", "211 72% 35%", "209 68% 37%", "209 68% 37%"],
 };
 
-/** Blue Topaz 骨架的 Markdown 排版：彩色标题、强调色引用块、带表头底色的斑马表格、半透明代码底、加粗行内代码。 */
-function blueTopazMarkdown(t: SkeletonTokens): string {
+/** 笔记式 Markdown 排版（取自 Blue Topaz）：彩色标题、强调色引用块、带表头底色的斑马表格、半透明代码底、加粗行内代码。 */
+function notesMarkdown(t: StyleTokens): string {
   const headings = (["dark", "light"] as const)
     .flatMap((scheme) =>
       BLUE_TOPAZ_HEADINGS[scheme].map(
@@ -150,29 +153,26 @@ ${MD} :is(code, [data-paseo-markdown-tag="code"]):not([data-paseo-markdown-tag="
 `;
 }
 
-function buildCss(skeleton: Preferences["skeleton"]): string {
-  const t = SKELETON_TOKENS[skeleton];
-  const isClaude = skeleton === "claude";
-
+function buildCss(t: StyleTokens): string {
   // 输入框：核对 ComposerDock 源码后确认桌面端输入栏与消息列表垂直并排，消息不从下方滚过，故不加毛玻璃。
-  const composerPadding = isClaude ? "14px 16px 12px" : "12px 14px 10px";
-  const composerShadowDark = isClaude
+  // 不用分隔线时（舒展）靠更柔和的大阴影和留白区分，气泡也不描边。
+  const soft = !t.dividers;
+  const composerShadowDark = soft
     ? "inset 0 1px 0 rgb(255 255 255 / 5%), 0 14px 36px -14px rgb(0 0 0 / 60%)"
     : "inset 0 1px 0 rgb(255 255 255 / 6%), 0 14px 32px -18px rgb(0 0 0 / 75%)";
-  const composerShadowLight = isClaude
+  const composerShadowLight = soft
     ? "inset 0 1px 0 rgb(255 255 255 / 80%), 0 6px 24px -6px rgb(0 0 0 / 8%), 0 1px 3px rgb(0 0 0 / 4%)"
     : "inset 0 1px 0 rgb(255 255 255 / 70%), 0 2px 6px rgb(0 0 0 / 6%)";
-  const composerBorderDark = isClaude ? "rgb(255 255 255 / 7%)" : "rgb(255 255 255 / 9%)";
-  const composerBorderLight = isClaude ? "rgb(0 0 0 / 7%)" : "rgb(0 0 0 / 10%)";
+  const composerBorderDark = soft ? "rgb(255 255 255 / 7%)" : "rgb(255 255 255 / 9%)";
+  const composerBorderLight = soft ? "rgb(0 0 0 / 7%)" : "rgb(0 0 0 / 10%)";
 
-  const bubblePaddingX = isClaude ? 16 : 14;
-  const bubbleBorderDark = isClaude ? "transparent" : "rgb(255 255 255 / 7%)";
-  const bubbleBorderLight = isClaude ? "transparent" : "rgb(0 0 0 / 6%)";
+  const bubbleBorderDark = soft ? "transparent" : "rgb(255 255 255 / 7%)";
+  const bubbleBorderLight = soft ? "transparent" : "rgb(0 0 0 / 6%)";
 
-  const dividerDark = t.hairlineDividers ? "rgb(255 255 255 / 8%)" : "rgb(255 255 255 / 4%)";
-  const dividerLight = t.hairlineDividers ? "rgb(0 0 0 / 8%)" : "rgb(0 0 0 / 4%)";
-  const internalDividerDark = t.hairlineDividers ? "rgb(255 255 255 / 7%)" : "transparent";
-  const internalDividerLight = t.hairlineDividers ? "rgb(0 0 0 / 7%)" : "transparent";
+  const dividerDark = t.dividers ? "rgb(255 255 255 / 8%)" : "rgb(255 255 255 / 4%)";
+  const dividerLight = t.dividers ? "rgb(0 0 0 / 8%)" : "rgb(0 0 0 / 4%)";
+  const internalDividerDark = t.dividers ? "rgb(255 255 255 / 7%)" : "transparent";
+  const internalDividerLight = t.dividers ? "rgb(0 0 0 / 7%)" : "transparent";
 
   // 文件链接判据（均限定在回复正文内，属性值比较不区分大小写）：
   // 1) file: 协议；
@@ -196,7 +196,7 @@ function buildCss(skeleton: Preferences["skeleton"]): string {
   // 宿主没有稳定的失败标记可供 CSS 区分，收起会让失败调用在收起状态下看不出来。
   const summaryRows = `:is([data-testid="tool-call-group"], [data-testid="turn-summary"])`;
 
-  // T3 / Claude 的表格：去掉原生表头底色、隔行底色、竖线与外框，只留行之间的横向细线
+  // 简约 Markdown 的表格：去掉原生表头底色、隔行底色、竖线与外框，只留行之间的横向细线
   const hairlineTables = `
 ${MD} ${mdTag("table")} {
   border-color: transparent !important;
@@ -220,7 +220,7 @@ ${MD} :is(${["tbody", "table"].map(mdTag).join(", ")}) > ${mdTag("tr")}:last-chi
 `;
 
   return `
-/* Polish 桌面样式层（${skeleton} 骨架）。仅使用装饰属性与 data-testid/data-* 选择器。 */
+/* Polish 桌面样式层。仅使用装饰属性与 data-testid/data-* 选择器。 */
 
 html[${SCHEME_ATTR}="dark"] {
   --polish-border-subtle: rgb(255 255 255 / 8%);
@@ -265,7 +265,7 @@ html[${SCHEME_ATTR}="light"] {
   border-radius: ${t.composerRadius}px !important;
   border-color: var(--polish-composer-border) !important;
   box-shadow: var(--polish-composer-shadow) !important;
-  padding: ${composerPadding} !important;
+  padding: ${t.composerPadding} !important;
   transition: border-color 180ms ease, box-shadow 180ms ease !important;
 }
 
@@ -273,20 +273,25 @@ html[${SCHEME_ATTR}="light"] {
   border-color: var(--polish-border-focus) !important;
 }
 
-/* 2. 用户消息气泡：去掉右上 2px 尖角，按骨架设圆角与内边距 */
+/* 2. 用户消息气泡：去掉右上 2px 尖角，按排版风格设圆角与内边距 */
 [data-testid="user-message"] > div > div:not([data-testid="user-message-trailing-row"]):has([data-message-text]),
 [data-testid="user-message"] > div > div:not([data-testid="user-message-trailing-row"]):has(img) {
   border-radius: ${t.bubbleRadius}px !important;
   border-top-right-radius: ${t.bubbleRadius}px !important;
-  padding: ${t.bubblePaddingVertical}px ${bubblePaddingX}px !important;
+  padding: ${t.bubblePaddingVertical}px ${t.bubblePaddingHorizontal}px !important;
   border: 1px solid var(--polish-bubble-border) !important;
 }
 
-/* 3. 回复正文排版：三套骨架都用无衬线（Paseo 界面字体），只改行高 */
+/* 3. 回复正文排版：都用无衬线（Paseo 界面字体），改行高；标题只比正文（15px）略大，原生是 1.6 / 1.4 / 1.2 倍 */
 [data-testid="assistant-message"] :is(p, li, blockquote) {
   line-height: ${t.bodyLineHeight} !important;
 }
-${skeleton === "blue-topaz" ? blueTopazMarkdown(t) : hairlineTables}
+
+${HEADING_SIZES.map((size, index) => `${MD} ${mdTag(`h${index + 1}`)} {
+  font-size: ${size}px !important;
+  line-height: 1.4 !important;
+}`).join("\n\n")}
+${t.notesMarkdown ? notesMarkdown(t) : hairlineTables}
 /* 4. 代码块与行内代码 */
 [data-testid="assistant-message"] [data-paseo-markdown-tag="pre"] {
   border-radius: ${t.controlRadius + 2}px !important;
@@ -440,7 +445,7 @@ div:has(> [data-testid="left-sidebar-resize-handle"]) {
 }
 
 export interface CssLayerController {
-  sync(prefs: Pick<Preferences, "skeleton" | "cssLayer">): void;
+  sync(prefs: Pick<Preferences, "style" | "customStyle" | "cssLayer">): void;
   dispose(): void;
 }
 
@@ -531,7 +536,7 @@ export function createCssLayer(): CssLayerController {
         style.id = STYLE_ID;
         doc.head.appendChild(style);
       }
-      style.textContent = buildCss(prefs.skeleton);
+      style.textContent = buildCss(styleTokens(currentStyleOptions(prefs)));
     },
     dispose() {
       active = false;

@@ -1,17 +1,17 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, Markdown, copyText } from "@getpaseo/plugin/client/ui";
 import type { ToolCallDetail, ToolCallTimelineItem } from "@getpaseo/protocol/agent-types";
 import type { WorkRowColors } from "../../look/colors";
-import type { SkeletonTokens } from "../../look/tokens";
+import type { StyleTokens } from "../../look/tokens";
 import { formatErrorText } from "../summary";
 import { ScrollBox } from "./scroll-box";
 
 interface ToolDetailViewProps {
   call: ToolCallTimelineItem;
   theme: PluginTheme;
-  tokens: SkeletonTokens;
+  tokens: StyleTokens;
   colors: WorkRowColors;
   /** 输出区不限高：运行中的调用随输出长高；手机弹窗由弹窗自己滚动。 */
   unbounded: boolean;
@@ -33,13 +33,9 @@ interface DiffLine {
   text: string;
 }
 
-/** 顶部固定的命令框：命令、路径、查询、URL 这类「调用了什么」。 */
+/** 顶部固定的命令框：命令、路径、查询、URL 这类「调用了什么」。退出码、行号范围等元信息已在成员行上，这里不重复。 */
 interface DetailHead {
   text: string;
-  meta?: string;
-  /** 有值时命令框右侧给「打开」，在 Paseo 文件面板打开该文件（与原生 Read/Edit/Write 行的按钮一致）。 */
-  filePath?: string;
-  line?: number;
 }
 
 /** 输出区的一段：同一调用有多段输出（搜索结果、子任务日志等）时用 label 区分。 */
@@ -95,49 +91,32 @@ function splitDetail(call: ToolCallTimelineItem): { head: DetailHead | null; bod
   switch (detail.type) {
     case "shell":
       return {
-        head: detail.command
-          ? {
-              text: `$ ${detail.command}`,
-              meta: typeof detail.exitCode === "number" && detail.exitCode !== 0 ? `exit ${detail.exitCode}` : undefined,
-            }
-          : null,
+        head: detail.command ? { text: `$ ${detail.command}` } : null,
         body: textSection(undefined, detail.output),
       };
 
-    case "read": {
-      const range =
-        detail.offset !== undefined
-          ? `L${detail.offset}${detail.limit !== undefined ? `–${detail.offset + detail.limit}` : ""}`
-          : undefined;
-      return {
-        head: { text: detail.filePath, meta: range, filePath: detail.filePath, line: detail.offset },
-        body: textSection(undefined, detail.content),
-      };
-    }
+    case "read":
+      return { head: { text: detail.filePath }, body: textSection(undefined, detail.content) };
 
     case "edit": {
       const lines = detail.unifiedDiff
         ? parseUnifiedDiff(detail.unifiedDiff)
         : buildSimpleDiff(detail.oldString, detail.newString);
       return {
-        head: { text: detail.filePath, filePath: detail.filePath },
+        head: { text: detail.filePath },
         body: lines.length > 0 ? [{ kind: "diff", lines }] : [],
       };
     }
 
     case "write":
       return {
-        head: { text: detail.filePath, filePath: detail.filePath },
+        head: { text: detail.filePath },
         body: textSection(undefined, detail.content),
       };
 
     case "search": {
-      const metaParts: string[] = [];
-      if (typeof detail.numFiles === "number") metaParts.push(`${detail.numFiles} files`);
-      if (typeof detail.numMatches === "number") metaParts.push(`${detail.numMatches} matches`);
-      if (detail.truncated) metaParts.push("truncated");
       return {
-        head: { text: detail.query, meta: metaParts.join(", ") || undefined },
+        head: { text: detail.query },
         body: [
           ...textSection("Matched files", detail.filePaths?.join("\n")),
           ...textSection("Results", detail.webResults?.map((r) => `${r.title}\n${r.url}`).join("\n\n")),
@@ -148,7 +127,7 @@ function splitDetail(call: ToolCallTimelineItem): { head: DetailHead | null; bod
 
     case "fetch":
       return {
-        head: { text: detail.url, meta: typeof detail.code === "number" ? String(detail.code) : undefined },
+        head: { text: detail.url },
         body: textSection(undefined, detail.result),
       };
 
@@ -188,9 +167,43 @@ function splitDetail(call: ToolCallTimelineItem): { head: DetailHead | null; bod
   }
 }
 
-/** Markdown 的路径链接走 Paseo 自己的文件链接处理，点击在文件面板打开；SDK 没有直接打开文件的接口。 */
-function fileLinkMarkdown(filePath: string, line: number | undefined): string {
-  return `[打开](<${filePath}${line !== undefined ? `:${line}` : ""}>)`;
+/** Read / Edit / Write 可在 Paseo 文件面板打开的目标（Read 带起始行），其他调用为 null。 */
+export function openFileTarget(call: ToolCallTimelineItem): string | null {
+  const detail = call.detail;
+  if (detail.type === "read") return detail.offset !== undefined ? `${detail.filePath}:${detail.offset}` : detail.filePath;
+  if (detail.type === "edit" || detail.type === "write") return detail.filePath;
+  return null;
+}
+
+/**
+ * 成员行右侧的「打开文件」图标，对照原生 Read / Edit / Write 行悬停时的按钮。
+ * SDK 没有打开文件的接口：这里渲染一条隐藏的 Markdown 文件链接，点图标时转发点击给它，
+ * 由 Paseo 自己的文件链接处理在文件面板打开。只在网页端可用（要点 DOM 里的 <a>）。
+ */
+export function OpenFileButton({ target, color, hoverColor }: { target: string; color: string; hoverColor: string }) {
+  const linkHost = useRef<View>(null);
+  const [hovered, setHovered] = useState(false);
+  const open = () => {
+    const host = linkHost.current as unknown as { querySelector(selector: string): { click(): void } | null } | null;
+    host?.querySelector("a")?.click();
+  };
+  return (
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="打开文件"
+        onPress={open}
+        onHoverIn={() => setHovered(true)}
+        onHoverOut={() => setHovered(false)}
+        hitSlop={6}
+      >
+        <Icon name="FileSymlink" size={14} color={hovered ? hoverColor : color} />
+      </Pressable>
+      <View ref={linkHost} style={styles.hiddenLink}>
+        <Markdown>{`[open](<${target}>)`}</Markdown>
+      </View>
+    </>
+  );
 }
 
 function CopyButton({ value, theme }: { value: string; theme: PluginTheme }) {
@@ -237,16 +250,6 @@ function HeadBox({
           {head.text}
         </Text>
       </ScrollView>
-      {head.meta ? (
-        <Text numberOfLines={1} style={[styles.headMeta, { color: theme.colors.foregroundMuted }]}>
-          {head.meta}
-        </Text>
-      ) : null}
-      {head.filePath ? (
-        <View style={styles.headLink}>
-          <Markdown>{fileLinkMarkdown(head.filePath, head.line)}</Markdown>
-        </View>
-      ) : null}
       <CopyButton value={head.text} theme={theme} />
     </View>
   );
@@ -347,13 +350,8 @@ const styles = StyleSheet.create({
     minWidth: 0,
     maxHeight: HEAD_MAX_HEIGHT,
   },
-  headMeta: {
-    flexShrink: 0,
-    fontSize: 11,
-    lineHeight: 17,
-  },
-  headLink: {
-    flexShrink: 0,
+  hiddenLink: {
+    display: "none",
   },
   headButton: {
     paddingVertical: 2,

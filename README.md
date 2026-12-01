@@ -12,7 +12,7 @@ paseo plugin install git:https://github.com/DomenCai/paseo-polish.git
 
 | 文档 | 内容 |
 |---|---|
-| [docs/design.md](docs/design.md) | 用户已定的决定、设置项、骨架、配色、交互规格、决策记录 |
+| [docs/design.md](docs/design.md) | 用户已定的决定、设置项、排版风格、配色、交互规格、决策记录 |
 | [docs/paseo-facts.md](docs/paseo-facts.md) | 依赖的 Paseo 行为与源码位置（0.18.2） |
 | [docs/v1-appearance.md](docs/v1-appearance.md) | V1：配色、桌面 CSS 层、原生分组美化 |
 | [docs/v2-grouping.md](docs/v2-grouping.md) | V2：插件分组引擎 |
@@ -25,7 +25,7 @@ index.server.ts              注册设置、提供 preferences.watch 订阅
 shared/preferences.ts        全部设置项的唯一来源
 client/preferences-store.ts  组件外读取偏好：getPreferences / subscribePreferences
 client/settings/             设置页（已写好全部选项）
-client/look/tokens.ts        三套骨架的形态 token，CSS 层和插件自绘行共用的唯一来源
+client/look/tokens.ts        排版风格的预设与形态 token，CSS 层和插件自绘行共用的唯一来源
 client/look/colors.ts        颜色解析与工作行配色（正文色降透明度）
 client/appearance/           V1
 client/grouping/             V2

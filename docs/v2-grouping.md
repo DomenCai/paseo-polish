@@ -1,6 +1,6 @@
 # V2：插件分组引擎
 
-目标：`grouping=plugin` 时，不依赖 Paseo 原生分组，由插件自己把工作过程合成工作组，做到原生做不到的三件事：运行中组头显示当前步骤、独立折叠的 “Thought ›”、插件自己的 Claude / Codex 轮次折叠。交互规格见 [design.md](design.md)「插件分组」，平台依据见 [paseo-facts.md](paseo-facts.md)。
+目标：`mergeTools` 打开时，不依赖 Paseo 原生分组，由插件自己把工作过程合成工作组，做到原生做不到的三件事：运行中组头显示当前步骤、独立折叠的 “Thought ›”、插件自己的轮次折叠（保留全部回复段落 / 只留最后回复）。交互规格见 [design.md](design.md)「插件分组」，平台依据见 [paseo-facts.md](paseo-facts.md)。
 
 ## 文件归属
 
@@ -10,7 +10,7 @@
 - 设置页只改 V2 相关选项的文案和提示。
 - 不改：`index.client.tsx`、`index.server.ts`、`shared/preferences.ts`。
 - 入口：`client/grouping/index.ts` 的 `installGrouping(client)`。
-- 只在 `grouping=plugin` 时注册 transformer 和 renderer；偏好切走时全部移除。
+- 只在 `mergeTools` 打开时注册 transformer 和 renderer；偏好切走时全部移除。
 
 ## 第 0 步：先做原型验证
 
@@ -26,7 +26,7 @@
    - 关键约束：`transform({ item, phase })` **不传 `agentId`**，只有 renderer 的 props 带 `agentId`。
    - **硬性不变量**：只有明确确认归属、内容一致、且所属容器头已在本代 transformer 中成功显示时才允许返回 `{ items: [] }`；否则保留原生行。
      - `tool_call`：仅在 `callId` 精确命中唯一副本时介入（未建副本时输出降级插件行用于拿 `agentId` 初始化副本）；命中 `hidden` 时仅当其容器头已在本代显示才返回 `[]`，否则返回 `undefined` 保留原生。
-     - `assistant_message`：仅在 `turnFold=codex`、具备 `messageId` 并精确命中对应段且副本文本 `=== item.text` 时介入（被其他条目隔开的同 ID 回复段各自独立）；未命中或失配返回 `undefined` 保留原生。
+     - `assistant_message`：仅在 `turnFold=final`、具备 `messageId` 并精确命中对应段且副本文本 `=== item.text` 时介入（被其他条目隔开的同 ID 回复段各自独立）；未命中或失配返回 `undefined` 保留原生。
      - `reasoning`：
        - `phase==="complete"` 非空思考仅在副本文本 `=== item.text` 且唯一确定时介入，未命中直接返回 `undefined` 交给原生；空白完成态思考交给原生。
        - `phase==="streaming"` 不再交给原生（否则完成后原生行消失、界面会跳）。按副本里 loading 的非空思考与 `item.text` 前缀兼容（互为前缀）认归属：全部副本中恰好一条兼容，且其角色是 `hidden`、所属容器头已在本代登记，返回 `{ items: [] }`，由组头（或独立 Thought 行）显示运行中的 “Thinking…”；其余情况（空白、认不出、多条兼容、本身是组头、容器头本代未显示）返回插件自绘占位行 `polish-thinking-live`，只显示状态不显示内容。流式思考永不登记容器头；认错的后果通常只是输出期间多显示或少显示一行 “Thinking…”，完成后按全文精确匹配纠正；例外见「已知代价」里的同文风险。
@@ -52,7 +52,7 @@
 - `model.ts`：纯函数分段引擎（`compileGroupingModel`）。
   - 轮次切分严格对齐宿主 `continuesTimelineTurn` 与 `isTimelineTurnTrigger`：同一 `turnId` 内插入 steer `user_message` 留在同一轮，不拆分也不复用 `turn:<id>`。
   - `thinking=separate` 时思考单独成段、相邻多段合并；`thinking=grouped` 时思考并入工作组。
-  - `turnFold=codex` 时跳过空白思考与无 `messageId` 的回复再选 `turn_head`，有可折叠条目的已完成轮次生成一个摘要，最后一条回复与进行中轮次永不接管。
+  - `turnFold=final` 时跳过空白思考与无 `messageId` 的回复再选 `turn_head`，有可折叠条目的已完成轮次生成一个摘要，最后一条回复与进行中轮次永不接管。
   - 稳定键：工作组键永远取首个成员标识（首成员是 `tool_call` 取 `g:<callId>`，首成员是 `reasoning` 取 `gt:<firstSeq>`），后续追加不同类型成员不改变组键；支持传入 `previous` 复用未变更行对象引用。
 - `summary.ts`：工具分类计数、单省略号运行中当前步骤文案（`Running npm test…`）、完成汇总文案、Codex 轮次摘要及基于全文的双 32 位哈希指纹。
 - `expansion.ts`：模块内存里的 `Map<agentId, Map<rowKey, { expanded, seq }>>`（桌面就地展开与手机端 `Modal` 共用，支持按单调点击序号比较的 `migrateExpanded`，始终以最近一次点击为准）及本机实时流式思考时长观察表。
@@ -84,7 +84,7 @@
 - **字号**：组头、成员行、思考行、轮次摘要统一 14px；右侧元信息 12px。现有的 13 / 12.5 / 11.5 / 12px 全部收掉。
 - **字重**：成员行动词去掉 `fontWeight: "500"`，和对象同字重。
 - **颜色**：文字用 `theme.colors.foreground` 降透明度（暗色约 55%，亮色约 60%），hover / 展开时变成 `foreground`；动词、对象、元信息、图标、`›` 同一颜色；`statusDanger` 只用在失败图标和失败标记上（卡片样式不带图标，失败成员行末尾加红色 “failed” 文字）。不再用 `foregroundMuted`。
-- **展开容器**：按骨架分两种，取值放进 `SkeletonTokens`（比如加一个展开样式字段），不在组件里判断骨架名。
+- **展开容器**：按偏好 `expandStyle`（竖线 / 卡片）分两种，与排版风格无关。
   - `card`（Claude）：透明底、1px 细边框（颜色同 CSS 层的细边）、`controlRadius` 圆角，成员行之间 hairline 分隔线，成员行不显示图标。
   - `rail`（T3、Blue Topaz）：无底无框，左侧一条 1px 细竖线，成员行带 13px 图标。
   - 两种都去掉现在的 `surface1` 填充底色。三层展开里第三层的调用详情（命令输出、diff 等代码块）仍可保留 `surface1` 底，它是内容不是容器。
@@ -116,8 +116,8 @@
   - 运行中：组头显示当前步骤；运行中点开后逐条实时追加；完成后没点开的组显示汇总，点开过的保持展开。
   - `thinking` 两种模式、`turnFold` 两种模式的效果都符合 design.md；失败调用留在组内，带失败标记，组头显示 “N failed”。
   - 三层展开都能用；滚出屏幕再滚回来，展开状态保持。
-  - 工作行：三套骨架下截图，和 Claude Code、Codex 的展开样式并排对比；字号统一、层级只靠颜色，思考标题不出现 `**`。
+  - 工作行：两种展开样式下截图，和 Claude Code、Codex 的展开样式并排对比；字号统一、层级只靠颜色，思考标题不出现 `**`。
   - 工作组展开不限高、150ms 淡入；宽屏下具体内容（单条调用详情、思考、中间回复）超过 480px 在框内滚动，没有 Show more；运行中的工具和流式思考不限高，运行结束后详情框不重挂、滚到末尾。手机上单条调用和思考都弹出卡片。
   - 长会话（几百个工具调用）里翻历史不卡、不错位。
-- 切回 `grouping=native` 后，所有插件行消失，原生分组恢复。
+- 关闭合并工具调用后，所有插件行消失，原生分组恢复。
 - iOS：同一会话能显示组行和思考行，详情用 Modal 打开，不报错。

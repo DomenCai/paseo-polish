@@ -89,8 +89,8 @@ function roleToResult(role: ItemRole): PluginTimelineTransformResult | undefined
 }
 
 /**
- * V2 入口：插件分组引擎（grouping=plugin 时启用）。
- * 自建时间线副本、工作组/独立思考/失败行/Codex 轮次折叠、三层展开与展开记忆。
+ * V2 入口：插件分组引擎（mergeTools 打开时启用）。
+ * 自建时间线副本、工作组/独立思考/失败行/「只留最后回复」轮次折叠、三层展开与展开记忆。
  */
 export function installGrouping(client: PluginClientContext): () => void {
   let installed = false;
@@ -250,8 +250,8 @@ export function installGrouping(client: PluginClientContext): () => void {
       }),
     );
 
-    // 仅在 turnFold=codex 时接入 assistant_message，Claude 模式完全零侵入。
-    if (prefs.turnFold === "codex") {
+    // 仅在 turnFold=final 时接入 assistant_message，keep 模式完全零侵入。
+    if (prefs.turnFold === "final") {
       nextCleanups.push(
         client.addTimelineTransformer({
           id: `polish-grouping-assistant-${suffix}`,
@@ -342,7 +342,7 @@ export function installGrouping(client: PluginClientContext): () => void {
 
   const syncWithPreferences = () => {
     const prefs = getPreferences();
-    if (prefs.grouping === "plugin") {
+    if (prefs.mergeTools) {
       mount();
     } else {
       unmount();
@@ -352,7 +352,7 @@ export function installGrouping(client: PluginClientContext): () => void {
   syncWithPreferences();
 
   const stopPrefs = subscribePreferences((next, prev) => {
-    if (next.grouping !== prev.grouping) {
+    if (next.mergeTools !== prev.mergeTools) {
       syncWithPreferences();
       return;
     }

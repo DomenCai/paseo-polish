@@ -6,7 +6,8 @@ import { Icon, Markdown, Modal } from "@getpaseo/plugin/client/ui";
 import type { ToolCallTimelineItem } from "@getpaseo/protocol/agent-types";
 import { z } from "zod";
 import { workRowColors, type WorkRowColors } from "../../look/colors";
-import { SKELETON_TOKENS, type SkeletonTokens } from "../../look/tokens";
+import { currentStyleOptions, styleTokens, type StyleTokens } from "../../look/tokens";
+import type { Preferences } from "../../../shared/preferences";
 import { getPreferences, subscribePreferences } from "../../preferences-store";
 import { setExpanded, useExpanded } from "../expansion";
 import { getActiveReplicaManager, useReplicaRow } from "../replica";
@@ -26,7 +27,7 @@ import type {
 } from "../types";
 import { ScrollBox } from "./scroll-box";
 import { ShimmerText } from "./shimmer-text";
-import { ToolDetailView } from "./tool-detail";
+import { OpenFileButton, ToolDetailView, openFileTarget } from "./tool-detail";
 
 // --- Renderer Payload Schemas ----------------------------------------------
 
@@ -50,18 +51,26 @@ export type TurnSummaryRowData = z.output<typeof turnSummaryDataSchema>;
 
 // --- 共享 Hooks 与样式辅助 -------------------------------------------------
 
-function subscribeSkeleton(listener: () => void): () => void {
-  return subscribePreferences((next, prev) => {
-    if (next.skeleton !== prev.skeleton) listener();
-  });
+/** 插件行用到的形态：排版风格的 token 加上工作组展开样式。 */
+type RowTokens = StyleTokens & { expandStyle: Preferences["expandStyle"] };
+
+// useSyncExternalStore 要求快照稳定：偏好对象没变就返回同一份 token
+let cachedTokens: { prefs: Preferences; tokens: RowTokens } | null = null;
+
+function getRowTokens(): RowTokens {
+  const prefs = getPreferences();
+  if (cachedTokens?.prefs !== prefs) {
+    cachedTokens = { prefs, tokens: { ...styleTokens(currentStyleOptions(prefs)), expandStyle: prefs.expandStyle } };
+  }
+  return cachedTokens.tokens;
 }
 
-function getSkeletonTokens(): SkeletonTokens {
-  return SKELETON_TOKENS[getPreferences().skeleton];
+function subscribeRowTokens(listener: () => void): () => void {
+  return subscribePreferences(() => listener());
 }
 
-function useSkeletonTokens(): SkeletonTokens {
-  return useSyncExternalStore(subscribeSkeleton, getSkeletonTokens, getSkeletonTokens);
+function useRowTokens(): RowTokens {
+  return useSyncExternalStore(subscribeRowTokens, getRowTokens, getRowTokens);
 }
 
 function isToolCallLike(value: unknown): value is ToolCallTimelineItem {
@@ -84,11 +93,11 @@ function rowHitSlop(compact: boolean, minHeight: number, contentMin: number) {
   return { top: slop, bottom: slop };
 }
 
-function summaryHitSlop(compact: boolean, tokens: SkeletonTokens) {
+function summaryHitSlop(compact: boolean, tokens: RowTokens) {
   return rowHitSlop(compact, tokens.workRowHeight, SUMMARY_ROW_MIN_CONTENT);
 }
 
-function memberHitSlop(compact: boolean, tokens: SkeletonTokens) {
+function memberHitSlop(compact: boolean, tokens: RowTokens) {
   return rowHitSlop(compact, tokens.memberRowHeight, MEMBER_ROW_MIN_CONTENT);
 }
 
@@ -96,7 +105,7 @@ function memberHitSlop(compact: boolean, tokens: SkeletonTokens) {
  * 展开容器（docs/design.md「工作组展开后」）：card = 透明底 + 1px 细边框卡片；
  * rail = 左侧 1px 细竖线。两种都不填底色。
  */
-function expandedContainerStyle(tokens: SkeletonTokens, colors: WorkRowColors, railColor = colors.hairline) {
+function expandedContainerStyle(tokens: RowTokens, colors: WorkRowColors, railColor = colors.hairline) {
   return tokens.expandStyle === "card"
     ? [styles.expandedCard, { borderColor: colors.hairline, borderRadius: tokens.controlRadius }]
     : [styles.expandedRail, { borderLeftColor: railColor }];
@@ -108,7 +117,7 @@ interface MemberLayout {
   dividerColor: string | null;
 }
 
-function memberLayout(tokens: SkeletonTokens, colors: WorkRowColors, index: number): MemberLayout {
+function memberLayout(tokens: RowTokens, colors: WorkRowColors, index: number): MemberLayout {
   const card = tokens.expandStyle === "card";
   return { showIcon: !card, dividerColor: card && index > 0 ? colors.hairline : null };
 }
@@ -129,7 +138,7 @@ function MemberToolRow({
   rowKey: string;
   call: ToolCallTimelineItem;
   theme: PluginTheme;
-  tokens: SkeletonTokens;
+  tokens: RowTokens;
   colors: WorkRowColors;
   layout: MemberLayout;
   compact: boolean;
@@ -142,6 +151,8 @@ function MemberToolRow({
   const label = toolRowLabel(info);
   const isRunning = call.status === "running";
   const isFailed = call.status === "failed";
+  // 打开文件的图标只在网页端悬停时出现（对照原生），实现上依赖点击 DOM 里的链接
+  const fileTarget = Platform.OS === "web" && !compact && hovered ? openFileTarget(call) : null;
 
   const handlePress = () => {
     if (compact) setExpanded(agentId, rowKey, true);
@@ -193,6 +204,9 @@ function MemberToolRow({
             failed
           </Text>
         ) : null}
+        {fileTarget ? (
+          <OpenFileButton target={fileTarget} color={colors.text} hoverColor={colors.textActive} />
+        ) : null}
         <Icon name={expanded && !compact ? "ChevronDown" : "ChevronRight"} size={12} color={textColor} />
       </Pressable>
 
@@ -225,7 +239,7 @@ function MemberReasoningRow({
   agentId: string;
   member: Extract<WorkMember, { kind: "reasoning" }>;
   theme: PluginTheme;
-  tokens: SkeletonTokens;
+  tokens: RowTokens;
   colors: WorkRowColors;
   layout: MemberLayout;
   compact: boolean;
@@ -303,7 +317,7 @@ function MemberReasoningRow({
   );
 }
 
-// --- 可复用的块级视图（顶层与 Codex 轮次展开共用） --------------------------
+// --- 可复用的块级视图（顶层与折叠轮次展开共用） --------------------------
 
 /**
  * 工具组展开内容的 150ms 淡入：只动 opacity，不改布局，位置在第一帧就到位，
@@ -327,7 +341,7 @@ function WorkGroupBlock({
   agentId: string;
   group: WorkGroup;
   theme: PluginTheme;
-  tokens: SkeletonTokens;
+  tokens: RowTokens;
   compact: boolean;
 }) {
   const [expanded, toggleExpanded] = useExpanded(agentId, group.key);
@@ -419,7 +433,7 @@ function ThinkingBlock({
   agentId: string;
   group: ThinkingGroup;
   theme: PluginTheme;
-  tokens: SkeletonTokens;
+  tokens: RowTokens;
   compact: boolean;
   /** 占位行：只显示状态，不响应点击也不展开。 */
   inert?: boolean;
@@ -494,7 +508,7 @@ function FoldedTurnBlock({
   agentId: string;
   turn: FoldedTurn;
   theme: PluginTheme;
-  tokens: SkeletonTokens;
+  tokens: RowTokens;
   compact: boolean;
 }) {
   const [expanded, toggleExpanded] = useExpanded(agentId, turn.key);
@@ -531,7 +545,7 @@ function FoldedTurnBlock({
       </Pressable>
 
       {expanded ? (
-        // 轮次里还会嵌套工作组卡片，所以这里不套卡片：rail 骨架画竖线，card 骨架只缩进
+        // 轮次里还会嵌套工作组卡片，所以这里不套卡片：竖线样式画竖线，卡片样式只缩进
         <View
           style={[
             styles.turnRail,
@@ -586,7 +600,7 @@ export function WorkGroupRenderer({
   layout,
 }: PluginTimelineItemProps<WorkGroupRowData>) {
   const state = useReplicaRow(agentId, "work_group", item.data.groupKey);
-  const tokens = useSkeletonTokens();
+  const tokens = useRowTokens();
   const group = state.row;
 
   useEffect(() => {
@@ -647,7 +661,7 @@ export function ThinkingRenderer({
   layout,
 }: PluginTimelineItemProps<ThinkingRowData>) {
   const state = useReplicaRow(agentId, "thinking", item.data.groupKey);
-  const tokens = useSkeletonTokens();
+  const tokens = useRowTokens();
   const group = state.row;
 
   useEffect(() => {
@@ -688,7 +702,7 @@ export function ThinkingLiveRenderer({
   layout,
 }: PluginTimelineItemProps<z.output<typeof thinkingLiveDataSchema>>) {
   useReplicaRow(agentId, "thinking", LIVE_THINKING_GROUP.key);
-  const tokens = useSkeletonTokens();
+  const tokens = useRowTokens();
   return (
     <ThinkingBlock
       agentId={agentId}
@@ -708,7 +722,7 @@ export function TurnSummaryRenderer({
   layout,
 }: PluginTimelineItemProps<TurnSummaryRowData>) {
   const state = useReplicaRow(agentId, "folded_turn", item.data.turnKey);
-  const tokens = useSkeletonTokens();
+  const tokens = useRowTokens();
   const turn = state.row;
 
   useEffect(() => {

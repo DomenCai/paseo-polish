@@ -439,8 +439,8 @@ export function compileGroupingModel(input: {
     const activeTurn = isTurnStillActive(turn, isLastTurn, isAgentRunning);
     const lastReply = findLastAssistantRange(turn.entries);
 
-    // Codex 模式：有可折叠条目的已完成轮次生成一个摘要；无 messageId 回复与空白思考不参与折叠。
-    const canFoldTurn = prefs.turnFold === "codex" && !activeTurn && lastReply !== null && lastReply.start > 0;
+    // 「只留最后回复」：有可折叠条目的已完成轮次生成一个摘要；无 messageId 回复与空白思考不参与折叠。
+    const canFoldTurn = prefs.turnFold === "final" && !activeTurn && lastReply !== null && lastReply.start > 0;
     const foldableEntries: IndexedEntry[] = [];
     if (canFoldTurn) {
       for (let i = 0; i < lastReply.start; i += 1) {
@@ -496,7 +496,7 @@ export function compileGroupingModel(input: {
       continue;
     }
 
-    // 非 Codex 折叠（Claude 模式 / 进行中轮次 / 无前置可折叠项）
+    // 不折叠（keep 模式 / 进行中轮次 / 无前置可折叠项）
     const segmented = segmentRange(agentId, turn.turnKey, turn.entries, prefs);
     const headRoleByEntry = new Map<TimelineEntry, ItemRole>();
     const hiddenContainerByEntry = new Map<TimelineEntry, string>();
@@ -569,6 +569,6 @@ export function compileGroupingModel(input: {
 export const EMPTY_COMPILED_MODEL: CompiledGroupingModel = compileGroupingModel({
   agentId: "",
   entries: [],
-  prefs: { thinking: "grouped", turnFold: "claude" },
+  prefs: { thinking: "grouped", turnFold: "keep" },
   isAgentRunning: false,
 });
