@@ -4,7 +4,7 @@ import { z } from "zod";
 // 插件全部偏好的唯一来源。V1、V2 共用；改字段需两边同步，并同步 docs/design.md「设置项」。
 export const preferencesSchema = z.object({
   /** 界面骨架：决定 CSS 层和插件自绘行的形态（圆角、密度、正文排版），与配色无关。 */
-  skeleton: z.enum(["t3", "claude"]).default("t3"),
+  skeleton: z.enum(["t3", "claude", "blue-topaz"]).default("t3"),
   /** 桌面/网页 CSS 修饰层的总开关；iOS/Android 上本来就不生效。 */
   cssLayer: z.boolean().default(true),
   /** 工具调用合并方式：native = Paseo 原生分组；plugin = 插件分组引擎（V2，实验性）。 */

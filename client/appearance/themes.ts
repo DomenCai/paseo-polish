@@ -2,7 +2,8 @@ import type { PluginThemeContribution } from "@getpaseo/plugin";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 
 /**
- * 四套配色主题：T3（偏编码工作台）与 Claude（偏暖调阅读），各有暗色与亮色版本。
+ * 四套配色主题：T3 Dark、Claude Light、Blue Topaz Dark、Blue Topaz Light。
+ * Claude 暗色由 Paseo 内置的 `claude` 主题承担，T3 不做亮色（见 docs/design.md「配色」）。
  * 14 个色槽全部显式指定，不依赖 Paseo 自动派生；表面层级、侧栏状态与三级文字对比度
  * 均按 Paseo `theme-contrast.test.ts` 下限校验通过。
  */
@@ -30,51 +31,6 @@ export const POLISH_THEMES: readonly PluginThemeContribution[] = [
     },
   },
   {
-    id: "t3-light",
-    name: "T3 Light",
-    appearance: "light",
-    colors: {
-      // 取自 T3 Code：微灰画布托纯白输入框/卡片，冷静利落
-      background: "#f7f7f8",
-      foreground: "#14151a",
-      raised: "#ffffff",
-      control: "#ebedf0",
-      border: "#e1e3e8",
-      accent: "#2c5be8",
-      mutedForeground: "#585c68",
-      ring: "#3b6cf0",
-      sidebar: "#f0f1f4",
-      sidebarHover: "#e3e5eb",
-      sidebarSelected: "#d5d9e2",
-      surface3: "#dee1e8",
-      surface4: "#cad0da",
-      foregroundExtraMuted: "#6c717f",
-    },
-  },
-  {
-    id: "claude-dark",
-    name: "Claude Dark",
-    appearance: "dark",
-    colors: {
-      // 相比 Paseo 内置 claude（#1f1f1e 底 / 冷纯白字 / 发灰气泡）：
-      // 画布更深沉通透，文字改为暖象牙白，侧栏与五级表面阶梯更清晰，三级文字对比度显著更高
-      background: "#181715",
-      foreground: "#f2ede4",
-      raised: "#23211e",
-      control: "#2e2b26",
-      border: "#322e29",
-      accent: "#e37e5b",
-      mutedForeground: "#b8b0a3",
-      ring: "#cc6c4c",
-      sidebar: "#131210",
-      sidebarHover: "#201e1b",
-      sidebarSelected: "#2d2924",
-      surface3: "#35312c",
-      surface4: "#48423b",
-      foregroundExtraMuted: "#948c80",
-    },
-  },
-  {
     id: "claude-light",
     name: "Claude Light",
     appearance: "light",
@@ -94,6 +50,52 @@ export const POLISH_THEMES: readonly PluginThemeContribution[] = [
       surface3: "#ddd6c7",
       surface4: "#cabfa9",
       foregroundExtraMuted: "#726a5f",
+    },
+  },
+  {
+    id: "blue-topaz-dark",
+    name: "Blue Topaz Dark",
+    appearance: "dark",
+    colors: {
+      // 取自 Obsidian 主题 Blue Topaz（MIT，Copyright (c) 2020 whyt-byte）：中性炭灰画布 + 更深的侧栏 + 青蓝强调。
+      // 原主题灰阶跨度小，surface3 / surface4 与侧栏状态按对比度下限拉开
+      background: "#202020",
+      foreground: "#c6c6c6",
+      raised: "#282828",
+      control: "#2f2f2f",
+      border: "#343434",
+      accent: "#2d82cd",
+      mutedForeground: "#8a8a8a",
+      ring: "#3b8fd9",
+      sidebar: "#151515",
+      sidebarHover: "#1f1f1f",
+      sidebarSelected: "#2b2b2b",
+      surface3: "#363636",
+      surface4: "#484848",
+      foregroundExtraMuted: "#7c7c7c",
+    },
+  },
+  {
+    id: "blue-topaz-light",
+    name: "Blue Topaz Light",
+    appearance: "light",
+    colors: {
+      // 取自 Blue Topaz 亮色：白底、近白侧栏、浅灰细边、亮青蓝强调。
+      // 原次要文字 #7f7f7f 在白底上只有约 4:1，加深到 #666；强调色略压暗，保证按钮上的白字可读
+      background: "#ffffff",
+      foreground: "#0e0e0e",
+      raised: "#fafafa",
+      control: "#f0f0f0",
+      border: "#dddddd",
+      accent: "#2a86d6",
+      mutedForeground: "#666666",
+      ring: "#2f93e4",
+      sidebar: "#f7f7f7",
+      sidebarHover: "#ebebeb",
+      sidebarSelected: "#dcdcdc",
+      surface3: "#e4e4e4",
+      surface4: "#cfcfcf",
+      foregroundExtraMuted: "#767676",
     },
   },
 ];

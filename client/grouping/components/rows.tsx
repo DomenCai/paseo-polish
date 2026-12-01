@@ -5,6 +5,7 @@ import type { PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { Icon, Markdown, Modal } from "@getpaseo/plugin/client/ui";
 import type { ToolCallTimelineItem } from "@getpaseo/protocol/agent-types";
 import { z } from "zod";
+import { workRowColors, type WorkRowColors } from "../../look/colors";
 import { SKELETON_TOKENS, type SkeletonTokens } from "../../look/tokens";
 import { getPreferences, subscribePreferences } from "../../preferences-store";
 import { setExpanded, useExpanded } from "../expansion";
@@ -15,6 +16,8 @@ import {
   formatDurationMs,
   formatErrorText,
   singleLine,
+  stripInlineMarkdown,
+  toolRowLabel,
 } from "../summary";
 import type {
   FailedToolRow as FailedToolRowModel,
@@ -80,8 +83,8 @@ function isToolCallLike(value: unknown): value is ToolCallTimelineItem {
 
 /** 手机触控：可点区域不少于 44pt，用 hitSlop 外扩，不改变视觉行高。 */
 const MIN_TOUCH_TARGET = 44;
-const SUMMARY_ROW_MIN_CONTENT = 22; // lineHeight 18 + 上下 padding 2
-const MEMBER_ROW_MIN_CONTENT = 24; // lineHeight 18 + 上下 padding 3
+const SUMMARY_ROW_MIN_CONTENT = 24; // lineHeight 20 + 上下 padding 2
+const MEMBER_ROW_MIN_CONTENT = 26; // lineHeight 20 + 上下 padding 3
 
 function rowHitSlop(compact: boolean, minHeight: number, contentMin: number) {
   if (!compact) return undefined;
@@ -97,6 +100,27 @@ function memberHitSlop(compact: boolean, tokens: SkeletonTokens) {
   return rowHitSlop(compact, tokens.memberRowHeight, MEMBER_ROW_MIN_CONTENT);
 }
 
+/**
+ * 展开容器（docs/design.md「工作组展开后」）：card = 透明底 + 1px 细边框卡片；
+ * rail = 左侧 1px 细竖线。两种都不填底色。
+ */
+function expandedContainerStyle(tokens: SkeletonTokens, colors: WorkRowColors, railColor = colors.hairline) {
+  return tokens.expandStyle === "card"
+    ? [styles.expandedCard, { borderColor: colors.hairline, borderRadius: tokens.controlRadius }]
+    : [styles.expandedRail, { borderLeftColor: railColor }];
+}
+
+/** 成员行在容器里的形态：rail 带小图标；card 不带图标，行间细分隔线。 */
+interface MemberLayout {
+  showIcon: boolean;
+  dividerColor: string | null;
+}
+
+function memberLayout(tokens: SkeletonTokens, colors: WorkRowColors, index: number): MemberLayout {
+  const card = tokens.expandStyle === "card";
+  return { showIcon: !card, dividerColor: card && index > 0 ? colors.hairline : null };
+}
+
 // --- 成员行（第二层 + 第三层详情） -----------------------------------------
 
 function MemberToolRow({
@@ -105,6 +129,8 @@ function MemberToolRow({
   call,
   theme,
   tokens,
+  colors,
+  layout,
   compact,
 }: {
   agentId: string;
@@ -112,6 +138,8 @@ function MemberToolRow({
   call: ToolCallTimelineItem;
   theme: PluginTheme;
   tokens: SkeletonTokens;
+  colors: WorkRowColors;
+  layout: MemberLayout;
   compact: boolean;
 }) {
   // 桌面与手机端统一使用展开记忆，卸载重挂后保持用户最后一次点击的状态。
@@ -119,6 +147,7 @@ function MemberToolRow({
   const [hovered, setHovered] = useState(false);
 
   const info = describeToolCall(call);
+  const label = toolRowLabel(info);
   const isRunning = call.status === "running";
   const isFailed = call.status === "failed";
 
@@ -127,14 +156,19 @@ function MemberToolRow({
     else toggleExpanded();
   };
 
-  const titleColor = isFailed
+  const textColor = isFailed
     ? theme.colors.statusDanger
     : hovered || expanded
-      ? theme.colors.foreground
-      : theme.colors.foregroundMuted;
+      ? colors.textActive
+      : colors.text;
 
   return (
-    <View style={styles.memberItem}>
+    <View
+      style={[
+        styles.memberItem,
+        layout.dividerColor ? { borderTopWidth: 1, borderTopColor: layout.dividerColor } : null,
+      ]}
+    >
       <Pressable
         accessibilityRole="button"
         hitSlop={memberHitSlop(compact, tokens)}
@@ -145,47 +179,23 @@ function MemberToolRow({
           styles.memberHeader,
           {
             minHeight: tokens.memberRowHeight,
-            borderRadius: Math.max(6, tokens.controlRadius - 2),
-            backgroundColor: hovered ? theme.colors.surface1 : "transparent",
+            borderRadius: Math.max(4, tokens.controlRadius - 2),
+            backgroundColor: hovered ? colors.hoverFill : "transparent",
           },
         ]}
       >
-        <Icon
-          name={isFailed ? "AlertCircle" : info.icon}
-          size={13}
-          color={isFailed ? theme.colors.statusDanger : theme.colors.foregroundMuted}
-        />
-        <ShimmerText
-          active={isRunning}
-          numberOfLines={1}
-          style={[styles.memberVerb, { color: titleColor }]}
-        >
-          {info.verb}
-        </ShimmerText>
-        {info.target ? (
-          <Text
-            numberOfLines={1}
-            style={[styles.memberTarget, { color: theme.colors.foregroundMuted }]}
-          >
-            {info.target}
-          </Text>
+        {layout.showIcon || isFailed ? (
+          <Icon name={isFailed ? "AlertCircle" : info.icon} size={13} color={textColor} />
         ) : null}
+        <ShimmerText active={isRunning} numberOfLines={1} style={[styles.memberLabel, { color: textColor }]}>
+          {label}
+        </ShimmerText>
         {info.meta ? (
-          <Text
-            numberOfLines={1}
-            style={[
-              styles.memberMeta,
-              { color: isFailed ? theme.colors.statusDanger : theme.colors.foregroundMuted },
-            ]}
-          >
+          <Text numberOfLines={1} style={[styles.memberMeta, { color: textColor }]}>
             {info.meta}
           </Text>
         ) : null}
-        <Icon
-          name={expanded && !compact ? "ChevronDown" : "ChevronRight"}
-          size={12}
-          color={theme.colors.foregroundMuted}
-        />
+        <Icon name={expanded && !compact ? "ChevronDown" : "ChevronRight"} size={12} color={textColor} />
       </Pressable>
 
       {!compact && expanded ? (
@@ -197,11 +207,7 @@ function MemberToolRow({
       ) : null}
 
       {compact ? (
-        <Modal
-          title={info.target ? `${info.verb} · ${info.target}` : info.verb}
-          open={expanded}
-          onOpenChange={(open) => setExpanded(agentId, rowKey, open)}
-        >
+        <Modal title={label} open={expanded} onOpenChange={(open) => setExpanded(agentId, rowKey, open)}>
           <Modal.Content>
             <ToolDetailView call={call} theme={theme} tokens={tokens} />
           </Modal.Content>
@@ -216,12 +222,16 @@ function MemberReasoningRow({
   member,
   theme,
   tokens,
+  colors,
+  layout,
   compact,
 }: {
   agentId: string;
   member: Extract<WorkMember, { kind: "reasoning" }>;
   theme: PluginTheme;
   tokens: SkeletonTokens;
+  colors: WorkRowColors;
+  layout: MemberLayout;
   compact: boolean;
 }) {
   const [expanded, toggleExpanded] = useExpanded(agentId, member.key);
@@ -233,7 +243,8 @@ function MemberReasoningRow({
     : duration
       ? `Thought for ${duration}`
       : "Thought";
-  const preview = singleLine(member.text, 56);
+  const preview = singleLine(stripInlineMarkdown(member.text), 72);
+  const textColor = hovered || expanded ? colors.textActive : colors.text;
 
   const handlePress = () => {
     if (compact) setExpanded(agentId, member.key, true);
@@ -241,7 +252,12 @@ function MemberReasoningRow({
   };
 
   return (
-    <View style={styles.memberItem}>
+    <View
+      style={[
+        styles.memberItem,
+        layout.dividerColor ? { borderTopWidth: 1, borderTopColor: layout.dividerColor } : null,
+      ]}
+    >
       <Pressable
         accessibilityRole="button"
         hitSlop={memberHitSlop(compact, tokens)}
@@ -252,32 +268,20 @@ function MemberReasoningRow({
           styles.memberHeader,
           {
             minHeight: tokens.memberRowHeight,
-            borderRadius: Math.max(6, tokens.controlRadius - 2),
-            backgroundColor: hovered ? theme.colors.surface1 : "transparent",
+            borderRadius: Math.max(4, tokens.controlRadius - 2),
+            backgroundColor: hovered ? colors.hoverFill : "transparent",
           },
         ]}
       >
-        <Icon name="Sparkles" size={13} color={theme.colors.foregroundMuted} />
+        {layout.showIcon ? <Icon name="Sparkles" size={13} color={textColor} /> : null}
         <ShimmerText
           active={member.streaming}
           numberOfLines={1}
-          style={[
-            styles.memberVerb,
-            { color: hovered || expanded ? theme.colors.foreground : theme.colors.foregroundMuted },
-          ]}
+          style={[styles.memberLabel, { color: textColor }]}
         >
-          {label}
+          {!expanded && preview ? `${label} · ${preview}` : label}
         </ShimmerText>
-        {!expanded && preview ? (
-          <Text numberOfLines={1} style={[styles.memberTarget, { color: theme.colors.foregroundMuted }]}>
-            {preview}
-          </Text>
-        ) : null}
-        <Icon
-          name={expanded && !compact ? "ChevronDown" : "ChevronRight"}
-          size={12}
-          color={theme.colors.foregroundMuted}
-        />
+        <Icon name={expanded && !compact ? "ChevronDown" : "ChevronRight"} size={12} color={textColor} />
       </Pressable>
 
       {!compact && expanded ? (
@@ -339,6 +343,8 @@ function WorkGroupBlock({
 
   const failureBadge =
     !isRunning && group.failedCount > 0 ? `${group.failedCount} failed` : null;
+  const colors = workRowColors(theme);
+  const textColor = hovered || isRunning ? colors.textActive : colors.text;
 
   return (
     <View style={styles.rowRoot}>
@@ -353,20 +359,11 @@ function WorkGroupBlock({
           {
             minHeight: tokens.workRowHeight,
             borderRadius: tokens.controlRadius,
-            backgroundColor: hovered ? theme.colors.surface1 : "transparent",
+            backgroundColor: hovered ? colors.hoverFill : "transparent",
           },
         ]}
       >
-        <ShimmerText
-          active={isRunning}
-          numberOfLines={1}
-          style={[
-            styles.summaryText,
-            {
-              color: hovered || isRunning ? theme.colors.foreground : theme.colors.foregroundMuted,
-            },
-          ]}
-        >
+        <ShimmerText active={isRunning} numberOfLines={1} style={[styles.summaryText, { color: textColor }]}>
           {headerText}
         </ShimmerText>
 
@@ -376,24 +373,13 @@ function WorkGroupBlock({
           </Text>
         ) : null}
 
-        <Icon
-          name={expanded ? "ChevronDown" : "ChevronRight"}
-          size={13}
-          color={theme.colors.foregroundMuted}
-        />
+        <Icon name={expanded ? "ChevronDown" : "ChevronRight"} size={13} color={textColor} />
       </Pressable>
 
       {expanded ? (
-        <View
-          style={[
-            styles.expandedRail,
-            tokens.hairlineDividers
-              ? { borderLeftColor: theme.colors.border, borderLeftWidth: StyleSheet.hairlineWidth }
-              : { backgroundColor: theme.colors.surface1, borderRadius: tokens.controlRadius, paddingVertical: 6, paddingHorizontal: 8 },
-          ]}
-        >
+        <View style={expandedContainerStyle(tokens, colors)}>
           <FadeIn>
-            {group.members.map((member) =>
+            {group.members.map((member, index) =>
               member.kind === "tool_call" ? (
                 <MemberToolRow
                   key={member.key}
@@ -402,6 +388,8 @@ function WorkGroupBlock({
                   call={member.call}
                   theme={theme}
                   tokens={tokens}
+                  colors={colors}
+                  layout={memberLayout(tokens, colors, index)}
                   compact={compact}
                 />
               ) : (
@@ -411,6 +399,8 @@ function WorkGroupBlock({
                   member={member}
                   theme={theme}
                   tokens={tokens}
+                  colors={colors}
+                  layout={memberLayout(tokens, colors, index)}
                   compact={compact}
                 />
               ),
@@ -447,6 +437,8 @@ function ThinkingBlock({
     : duration
       ? `Thought for ${duration}`
       : "Thought";
+  const colors = workRowColors(theme);
+  const textColor = hovered || group.streaming ? colors.textActive : colors.text;
 
   return (
     <View style={styles.rowRoot}>
@@ -462,36 +454,18 @@ function ThinkingBlock({
           {
             minHeight: tokens.workRowHeight,
             borderRadius: tokens.controlRadius,
-            backgroundColor: hovered && !inert ? theme.colors.surface1 : "transparent",
+            backgroundColor: hovered && !inert ? colors.hoverFill : "transparent",
           },
         ]}
       >
-        <ShimmerText
-          active={group.streaming}
-          numberOfLines={1}
-          style={[
-            styles.summaryText,
-            { color: hovered || group.streaming ? theme.colors.foreground : theme.colors.foregroundMuted },
-          ]}
-        >
+        <ShimmerText active={group.streaming} numberOfLines={1} style={[styles.summaryText, { color: textColor }]}>
           {label}
         </ShimmerText>
-        <Icon
-          name={expanded && !inert ? "ChevronDown" : "ChevronRight"}
-          size={13}
-          color={theme.colors.foregroundMuted}
-        />
+        <Icon name={expanded && !inert ? "ChevronDown" : "ChevronRight"} size={13} color={textColor} />
       </Pressable>
 
       {expanded && group.combinedText ? (
-        <View
-          style={[
-            styles.expandedRail,
-            tokens.hairlineDividers
-              ? { borderLeftColor: theme.colors.border, borderLeftWidth: StyleSheet.hairlineWidth }
-              : { backgroundColor: theme.colors.surface1, borderRadius: tokens.controlRadius, paddingVertical: 8, paddingHorizontal: 10 },
-          ]}
-        >
+        <View style={[expandedContainerStyle(tokens, colors), styles.expandedText]}>
           <ClampedContent agentId={agentId} rowKey={group.key} theme={theme} disabled={group.streaming}>
             <Markdown>{group.combinedText}</Markdown>
           </ClampedContent>
@@ -519,6 +493,7 @@ function FailedToolBlock({
 
   const info = describeToolCall(row.call);
   const errorPreview = singleLine(formatErrorText(row.call.error), 52);
+  const colors = workRowColors(theme);
 
   const handlePress = () => {
     if (compact) setExpanded(agentId, row.key, true);
@@ -538,35 +513,31 @@ function FailedToolBlock({
           {
             minHeight: tokens.workRowHeight,
             borderRadius: tokens.controlRadius,
-            backgroundColor: hovered ? theme.colors.surface1 : "transparent",
+            backgroundColor: hovered ? colors.hoverFill : "transparent",
           },
         ]}
       >
         <Icon name="AlertCircle" size={13} color={theme.colors.statusDanger} />
         <Text numberOfLines={1} style={[styles.summaryText, { color: theme.colors.statusDanger }]}>
-          {info.verb} {info.target}
+          {toolRowLabel(info)}
         </Text>
         {errorPreview ? (
-          <Text numberOfLines={1} style={[styles.memberTarget, { color: theme.colors.foregroundMuted }]}>
+          <Text
+            numberOfLines={1}
+            style={[styles.summaryText, styles.fill, { color: hovered || expanded ? colors.textActive : colors.text }]}
+          >
             {errorPreview}
           </Text>
         ) : null}
         <Icon
           name={expanded && !compact ? "ChevronDown" : "ChevronRight"}
           size={13}
-          color={theme.colors.foregroundMuted}
+          color={hovered || expanded ? colors.textActive : colors.text}
         />
       </Pressable>
 
       {!compact && expanded ? (
-        <View
-          style={[
-            styles.expandedRail,
-            tokens.hairlineDividers
-              ? { borderLeftColor: theme.colors.statusDanger, borderLeftWidth: StyleSheet.hairlineWidth }
-              : { backgroundColor: theme.colors.surface1, borderRadius: tokens.controlRadius, padding: 8 },
-          ]}
-        >
+        <View style={[expandedContainerStyle(tokens, colors, theme.colors.statusDanger), styles.expandedText]}>
           <ClampedContent agentId={agentId} rowKey={row.key} theme={theme}>
             <ToolDetailView call={row.call} theme={theme} tokens={tokens} />
           </ClampedContent>
@@ -575,7 +546,7 @@ function FailedToolBlock({
 
       {compact ? (
         <Modal
-          title={`${info.verb}${info.target ? ` · ${info.target}` : ""}`}
+          title={toolRowLabel(info)}
           open={expanded}
           onOpenChange={(open) => setExpanded(agentId, row.key, open)}
         >
@@ -603,6 +574,8 @@ function FoldedTurnBlock({
 }) {
   const [expanded, toggleExpanded] = useExpanded(agentId, turn.key);
   const [hovered, setHovered] = useState(false);
+  const colors = workRowColors(theme);
+  const textColor = hovered ? colors.textActive : colors.text;
 
   return (
     <View style={styles.rowRoot}>
@@ -617,17 +590,11 @@ function FoldedTurnBlock({
           {
             minHeight: tokens.workRowHeight,
             borderRadius: tokens.controlRadius,
-            backgroundColor: hovered ? theme.colors.surface1 : "transparent",
+            backgroundColor: hovered ? colors.hoverFill : "transparent",
           },
         ]}
       >
-        <Text
-          numberOfLines={1}
-          style={[
-            styles.summaryText,
-            { color: hovered ? theme.colors.foreground : theme.colors.foregroundMuted },
-          ]}
-        >
+        <Text numberOfLines={1} style={[styles.summaryText, { color: textColor }]}>
           {turn.summaryText}
         </Text>
         {turn.failedCount > 0 ? (
@@ -635,20 +602,15 @@ function FoldedTurnBlock({
             · {turn.failedCount} failed
           </Text>
         ) : null}
-        <Icon
-          name={expanded ? "ChevronDown" : "ChevronRight"}
-          size={13}
-          color={theme.colors.foregroundMuted}
-        />
+        <Icon name={expanded ? "ChevronDown" : "ChevronRight"} size={13} color={textColor} />
       </Pressable>
 
       {expanded ? (
+        // 轮次里还会嵌套工作组卡片，所以这里不套卡片：rail 骨架画竖线，card 骨架只缩进
         <View
           style={[
             styles.turnRail,
-            tokens.hairlineDividers
-              ? { borderLeftColor: theme.colors.border, borderLeftWidth: StyleSheet.hairlineWidth }
-              : { backgroundColor: theme.colors.surface1, borderRadius: tokens.controlRadius, padding: 10 },
+            tokens.expandStyle === "rail" ? { borderLeftWidth: 1, borderLeftColor: colors.hairline } : null,
           ]}
         >
           {turn.parts.map((part) => {
@@ -916,28 +878,42 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
     paddingVertical: 2,
   },
+  // 工作行字号统一 14px，层级只靠颜色（docs/design.md「工作行的字号与颜色」）
   summaryText: {
     flexShrink: 1,
-    fontSize: 13,
-    lineHeight: 18,
+    fontSize: 14,
+    lineHeight: 20,
     fontWeight: "400",
   },
   failureTag: {
     flexShrink: 0,
-    fontSize: 12,
-    lineHeight: 18,
-    fontWeight: "500",
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: "400",
+  },
+  fill: {
+    flex: 1,
+    minWidth: 0,
   },
   expandedRail: {
     marginTop: 4,
-    marginLeft: 6,
-    paddingLeft: 10,
-    gap: 2,
+    marginLeft: 10,
+    paddingLeft: 8,
+    borderLeftWidth: 1,
+  },
+  expandedCard: {
+    marginTop: 4,
+    borderWidth: 1,
+    paddingHorizontal: 4,
+  },
+  expandedText: {
+    paddingVertical: 6,
+    paddingHorizontal: 8,
   },
   turnRail: {
     marginTop: 6,
-    marginLeft: 6,
-    paddingLeft: 12,
+    marginLeft: 10,
+    paddingLeft: 10,
     gap: 8,
   },
   memberItem: {
@@ -950,22 +926,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     paddingVertical: 3,
   },
-  memberVerb: {
-    fontSize: 13,
-    lineHeight: 18,
-    fontWeight: "500",
-    flexShrink: 1,
-  },
-  memberTarget: {
+  memberLabel: {
     flex: 1,
     minWidth: 0,
-    fontSize: 12.5,
-    lineHeight: 18,
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: "400",
   },
   memberMeta: {
-    fontSize: 11.5,
-    lineHeight: 16,
     flexShrink: 0,
+    fontSize: 12,
+    lineHeight: 16,
   },
   memberDetailInline: {
     paddingLeft: 18,

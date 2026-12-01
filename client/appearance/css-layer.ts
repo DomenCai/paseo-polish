@@ -1,5 +1,6 @@
 import type { Preferences } from "../../shared/preferences";
-import { SKELETON_TOKENS } from "../look/tokens";
+import { isDarkColor } from "../look/colors";
+import { SKELETON_TOKENS, type SkeletonTokens } from "../look/tokens";
 
 const STYLE_ID = "polish-css";
 const SCHEME_ATTR = "data-polish-scheme";
@@ -49,42 +50,6 @@ function getWebGlobals(): WebGlobals {
   return globalThis as unknown as WebGlobals;
 }
 
-function parseRgbChannels(color: string): [number, number, number, number] | null {
-  const trimmed = color.trim();
-  if (!trimmed || trimmed === "transparent") return null;
-
-  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(trimmed);
-  if (hex) {
-    const raw = hex[1];
-    const full = raw.length === 3 ? `${raw[0]}${raw[0]}${raw[1]}${raw[1]}${raw[2]}${raw[2]}` : raw;
-    return [
-      Number.parseInt(full.slice(0, 2), 16) / 255,
-      Number.parseInt(full.slice(2, 4), 16) / 255,
-      Number.parseInt(full.slice(4, 6), 16) / 255,
-      1,
-    ];
-  }
-
-  const rgb = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)$/i.exec(
-    trimmed,
-  );
-  if (!rgb) return null;
-  return [
-    Number(rgb[1]) / 255,
-    Number(rgb[2]) / 255,
-    Number(rgb[3]) / 255,
-    rgb[4] === undefined ? 1 : Number(rgb[4]),
-  ];
-}
-
-function isDarkColor(color: string): boolean | null {
-  const rgba = parseRgbChannels(color);
-  if (!rgba || rgba[3] < 0.05) return null;
-  const toLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
-  const luminance = 0.2126 * toLinear(rgba[0]) + 0.7152 * toLinear(rgba[1]) + 0.0722 * toLinear(rgba[2]);
-  return luminance < 0.35;
-}
-
 function detectScheme(g: WebGlobals): Scheme {
   const doc = g.document;
   if (doc && g.getComputedStyle) {
@@ -103,6 +68,92 @@ function detectScheme(g: WebGlobals): Scheme {
     }
   }
   return g.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+const MD = '[data-testid="assistant-message"]';
+
+/** Markdown 元素在网页端是语义标签，复制副本上带 data-paseo-markdown-tag，两种都认。 */
+function mdTag(tag: string): string {
+  return `:is(${tag}, [data-paseo-markdown-tag="${tag}"])`;
+}
+
+const tableCell = `:is(th, td, [data-paseo-markdown-tag="th"], [data-paseo-markdown-tag="td"])`;
+
+/**
+ * Blue Topaz 标题色（取自 Obsidian 主题 Blue Topaz，MIT，Copyright (c) 2020 whyt-byte）。
+ * 暗色是原主题的彩虹六色；亮色原主题从 hsl(216 88% 26%) 渐变到 hsl(209 65% 72%)，
+ * 后几级在白底上对比度不到 3:1，这里把亮度终点收到 50%。
+ */
+const BLUE_TOPAZ_HEADINGS: Record<Scheme, readonly string[]> = {
+  dark: ["78 62% 47%", "118 42% 49%", "180 53% 48%", "216 69% 68%", "258 79% 77%", "290 85% 81%"],
+  light: ["216 88% 26%", "215 83% 31%", "214 79% 36%", "212 74% 41%", "211 70% 46%", "209 65% 50%"],
+};
+
+/** Blue Topaz 骨架的 Markdown 排版：彩虹标题、强调色引用块、带表头底色的斑马表格、半透明代码底、加粗行内代码。 */
+function blueTopazMarkdown(t: SkeletonTokens): string {
+  const headings = (["dark", "light"] as const)
+    .flatMap((scheme) =>
+      BLUE_TOPAZ_HEADINGS[scheme].map(
+        (hsl, index) => `
+html[${SCHEME_ATTR}="${scheme}"] ${MD} ${mdTag(`h${index + 1}`)} {
+  color: hsl(${hsl}) !important;
+  background-color: hsl(${hsl} / 15%) !important;
+}`,
+      ),
+    )
+    .join("\n");
+
+  return `
+${headings}
+
+${MD} :is(${[1, 2, 3, 4, 5, 6].map((level) => mdTag(`h${level}`)).join(", ")}) {
+  border-radius: ${t.controlRadius}px !important;
+  padding: 0.1em 0.45em !important;
+}
+
+${MD} ${mdTag("blockquote")} {
+  border-left: 5px solid var(--colors-accent, #2d82cd) !important;
+  border-radius: 0 ${t.controlRadius}px ${t.controlRadius}px 0 !important;
+  background-color: color-mix(in srgb, var(--colors-accent, #2d82cd) 8%, transparent) !important;
+}
+
+${MD} ${mdTag("table")} {
+  border: 1px solid var(--polish-border-subtle) !important;
+}
+
+${MD} ${tableCell} {
+  border-color: var(--polish-border-subtle) !important;
+}
+
+${MD} :is(td, [data-paseo-markdown-tag="td"]) {
+  background-color: transparent !important;
+}
+
+${MD} :is(th, [data-paseo-markdown-tag="th"]),
+${MD} :is(thead, [data-paseo-markdown-tag="thead"]) > ${mdTag("tr")} {
+  background-color: color-mix(in srgb, var(--colors-accent, #2d82cd) 10%, transparent) !important;
+}
+
+${MD} :is(${["tbody", "table"].map(mdTag).join(", ")}) > ${mdTag("tr")}:nth-child(odd):not(:has(th, [data-paseo-markdown-tag="th"])) {
+  background-color: transparent !important;
+}
+
+${MD} :is(${["tbody", "table"].map(mdTag).join(", ")}) > ${mdTag("tr")}:nth-child(even):not(:has(th, [data-paseo-markdown-tag="th"])) {
+  background-color: color-mix(in srgb, var(--colors-foreground, #c6c6c6) 4%, transparent) !important;
+}
+
+html[${SCHEME_ATTR}="dark"] ${MD} [data-paseo-markdown-tag="pre"] {
+  background-color: rgb(0 0 0 / 28%) !important;
+}
+
+html[${SCHEME_ATTR}="light"] ${MD} [data-paseo-markdown-tag="pre"] {
+  background-color: rgb(0 0 0 / 4%) !important;
+}
+
+${MD} :is(code, [data-paseo-markdown-tag="code"]):not([data-paseo-markdown-tag="pre"] *):not(pre *) {
+  font-weight: 600 !important;
+}
+`;
 }
 
 function buildCss(skeleton: Preferences["skeleton"]): string {
@@ -129,17 +180,6 @@ function buildCss(skeleton: Preferences["skeleton"]): string {
   const internalDividerDark = t.hairlineDividers ? "rgb(255 255 255 / 7%)" : "transparent";
   const internalDividerLight = t.hairlineDividers ? "rgb(0 0 0 / 7%)" : "transparent";
 
-  // Claude 骨架正文衬线体：仅作用于 Markdown 正文（段落、列表项、引用、标题及其非代码后代），
-  // 带 !important 压过段落内联 font-family 与 Paseo 全局字体锁，避免影响截断提示等非正文 UI。
-  const serifRule = t.bodyFontFamily
-    ? `
-#root [data-testid="assistant-message"] :is(p, li, blockquote, h1, h2, h3, h4, h5, h6, p *, li *, blockquote *, h1 *, h2 *, h3 *, h4 *, h5 *, h6 *):not([data-pmono]):not([data-pmono] *):not(code):not(code *):not(pre):not(pre *):not([data-paseo-markdown-tag="code"]):not([data-paseo-markdown-tag="code"] *):not([data-paseo-markdown-tag="pre"]):not([data-paseo-markdown-tag="pre"] *) {
-  font-family: ${t.bodyFontFamily} !important;
-  letter-spacing: 0.005em;
-}
-`
-    : "";
-
   // 文件链接判据（均限定在回复正文内，属性值比较不区分大小写）：
   // 1) file: 协议；
   // 2) 其余 href 非空，不以空白、# 开头，不含 ?，不是常见的非文件协议（http/https/mailto/tel/sms/geo/data/javascript），
@@ -159,6 +199,30 @@ function buildCss(skeleton: Preferences["skeleton"]): string {
 
   const workRows = `:is([data-testid="tool-call-group"], [data-testid="tool-call-badge"], [data-testid="turn-summary"])`;
 
+  // T3 / Claude 的表格：去掉原生表头底色、隔行底色、竖线与外框，只留行之间的横向细线
+  const hairlineTables = `
+${MD} ${mdTag("table")},
+${MD} div:has(> ${mdTag("table")}) {
+  border-color: transparent !important;
+  background-color: transparent !important;
+}
+
+${MD} ${mdTag("table")} :is(${["thead", "tbody", "tr"].map(mdTag).join(", ")}) {
+  background-color: transparent !important;
+  border-color: transparent !important;
+}
+
+${MD} ${tableCell} {
+  background-color: transparent !important;
+  border: 0 solid transparent !important;
+  border-bottom: 1px solid var(--polish-border-subtle) !important;
+}
+
+${MD} :is(${["tbody", "table"].map(mdTag).join(", ")}) > ${mdTag("tr")}:last-child > ${tableCell} {
+  border-bottom-color: transparent !important;
+}
+`;
+
   return `
 /* Polish 桌面样式层（${skeleton} 骨架）。仅使用装饰属性与 data-testid/data-* 选择器。 */
 
@@ -168,7 +232,8 @@ html[${SCHEME_ATTR}="dark"] {
   --polish-row-hover: rgb(255 255 255 / 4.5%);
   --polish-fg-bright: var(--colors-foreground, #f3f4f6);
   --polish-code-border: rgb(255 255 255 / 7%);
-  --polish-inline-code-bg: color-mix(in srgb, var(--colors-foreground, #ffffff) 10%, transparent);
+  --polish-inline-code-bg: color-mix(in srgb, var(--colors-foreground, #ffffff) 7%, transparent);
+  --polish-work-text: color-mix(in srgb, var(--colors-foreground, #f3f4f6) 55%, transparent);
   --polish-file-link-border: color-mix(in srgb, var(--colors-foreground, #ffffff) 18%, transparent);
   --polish-code-block-bg: color-mix(in srgb, var(--colors-surface2, #1f1f24) 84%, var(--colors-surface0, #09090b));
   --polish-composer-border: ${composerBorderDark};
@@ -186,7 +251,8 @@ html[${SCHEME_ATTR}="light"] {
   --polish-row-hover: rgb(0 0 0 / 3.5%);
   --polish-fg-bright: var(--colors-foreground, #14151a);
   --polish-code-border: rgb(0 0 0 / 7%);
-  --polish-inline-code-bg: color-mix(in srgb, var(--colors-foreground, #14151a) 10%, transparent);
+  --polish-inline-code-bg: color-mix(in srgb, var(--colors-foreground, #14151a) 6%, transparent);
+  --polish-work-text: color-mix(in srgb, var(--colors-foreground, #14151a) 60%, transparent);
   --polish-file-link-border: color-mix(in srgb, var(--colors-foreground, #14151a) 18%, transparent);
   --polish-code-block-bg: color-mix(in srgb, var(--colors-surface2, #ebedf0) 80%, var(--colors-surface0, #ffffff));
   --polish-composer-border: ${composerBorderLight};
@@ -220,11 +286,11 @@ html[${SCHEME_ATTR}="light"] {
   border: 1px solid var(--polish-bubble-border) !important;
 }
 
-/* 3. 回复正文排版 */
+/* 3. 回复正文排版：三套骨架都用无衬线（Paseo 界面字体），只改行高 */
 [data-testid="assistant-message"] :is(p, li, blockquote) {
   line-height: ${t.bodyLineHeight} !important;
 }
-${serifRule}
+${skeleton === "blue-topaz" ? blueTopazMarkdown(t) : hairlineTables}
 /* 4. 代码块与行内代码 */
 [data-testid="assistant-message"] [data-paseo-markdown-tag="pre"] {
   border-radius: ${t.controlRadius + 2}px !important;
@@ -235,7 +301,7 @@ ${serifRule}
 
 [data-testid="assistant-message"] :is(code, [data-paseo-markdown-tag="code"]):not([data-paseo-markdown-tag="pre"] *):not(pre *) {
   border-radius: ${t.inlineRadius}px !important;
-  border: 1px solid transparent !important;
+  border: 0 !important;
   background-color: var(--polish-inline-code-bg) !important;
   padding: 0.1em 0.35em !important;
   -webkit-box-decoration-break: clone !important;
@@ -309,7 +375,12 @@ ${workRows} > div:first-child > [role="button"][aria-expanded="true"] > div:last
   opacity: 0.85;
 }
 
-/* hover 时文字变亮（不加 !important，保留运行中 shimmer 的内联透明填充与动画） */
+/* 文字用正文色降透明度，与正文同色调（不加 !important，保留运行中 shimmer 的内联透明填充与动画） */
+${workRows} > div:first-child :is(div, span) {
+  color: var(--polish-work-text);
+}
+
+/* hover 时文字变亮（同样不加 !important） */
 ${workRows} > div:first-child:hover :is(div, span) {
   color: var(--polish-fg-bright);
   transition: color 150ms ease;

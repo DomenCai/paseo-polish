@@ -4,6 +4,7 @@ import type { PluginClientContext, PluginTimelineItemProps } from "@getpaseo/plu
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { ToolCallDetail, ToolCallTimelineItem } from "@getpaseo/protocol/agent-types";
 import { z } from "zod";
+import { workRowColors } from "../look/colors";
 import { SKELETON_TOKENS } from "../look/tokens";
 import { getPreferences, subscribePreferences } from "../preferences-store";
 import type { Preferences } from "../../shared/preferences";
@@ -169,6 +170,7 @@ function FailedToolCallRow({
 
   const title = summary ? `失败：${toolName} ${summary}` : `失败：${toolName}`;
   const hasDetails = Boolean(errorText || outputText);
+  const rowColors = workRowColors(theme);
 
   return (
     <View style={styles.container}>
@@ -183,7 +185,7 @@ function FailedToolCallRow({
           {
             minHeight: tokens.workRowHeight,
             borderRadius: tokens.controlRadius,
-            backgroundColor: hovered || expanded ? theme.colors.surface1 : "transparent",
+            backgroundColor: hovered || expanded ? rowColors.hoverFill : "transparent",
           },
         ]}
       >
@@ -204,7 +206,7 @@ function FailedToolCallRow({
           style={[
             styles.chevron,
             {
-              color: theme.colors.foregroundMuted,
+              color: rowColors.text,
               transform: [{ rotate: expanded ? "90deg" : "0deg" }],
             },
           ]}
@@ -278,7 +280,8 @@ const styles = StyleSheet.create({
   },
   title: {
     flexShrink: 1,
-    fontSize: 13.5,
+    fontSize: 14,
+    lineHeight: 20,
   },
   chevron: {
     fontSize: 15,

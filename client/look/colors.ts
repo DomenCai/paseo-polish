@@ -1,0 +1,68 @@
+import type { PluginTheme } from "@getpaseo/plugin";
+
+/** 解析 `#rgb` / `#rrggbb` / `rgb()` / `rgba()`，返回 0–1 的通道值与透明度；无法解析返回 null。 */
+export function parseRgbChannels(color: string): [number, number, number, number] | null {
+  const trimmed = color.trim();
+  if (!trimmed || trimmed === "transparent") return null;
+
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(trimmed);
+  if (hex) {
+    const raw = hex[1];
+    const full = raw.length === 3 ? `${raw[0]}${raw[0]}${raw[1]}${raw[1]}${raw[2]}${raw[2]}` : raw;
+    return [
+      Number.parseInt(full.slice(0, 2), 16) / 255,
+      Number.parseInt(full.slice(2, 4), 16) / 255,
+      Number.parseInt(full.slice(4, 6), 16) / 255,
+      1,
+    ];
+  }
+
+  const rgb = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)$/i.exec(
+    trimmed,
+  );
+  if (!rgb) return null;
+  return [
+    Number(rgb[1]) / 255,
+    Number(rgb[2]) / 255,
+    Number(rgb[3]) / 255,
+    rgb[4] === undefined ? 1 : Number(rgb[4]),
+  ];
+}
+
+/** 按相对亮度判断颜色是否属于暗色；透明或无法解析时返回 null。 */
+export function isDarkColor(color: string): boolean | null {
+  const rgba = parseRgbChannels(color);
+  if (!rgba || rgba[3] < 0.05) return null;
+  const toLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  const luminance = 0.2126 * toLinear(rgba[0]) + 0.7152 * toLinear(rgba[1]) + 0.0722 * toLinear(rgba[2]);
+  return luminance < 0.35;
+}
+
+function withAlpha(color: string, alpha: number): string {
+  const rgba = parseRgbChannels(color);
+  if (!rgba) return color;
+  const [r, g, b] = rgba.map((c) => Math.round(c * 255));
+  return `rgba(${r}, ${g}, ${b}, ${alpha * rgba[3]})`;
+}
+
+/**
+ * 工作行的配色（docs/design.md「工作行的字号与颜色」）：正文色降透明度，和正文同色调、更暗；
+ * hover / 展开时用正文色。不用主题的次要文字色，它在部分配色里偏冷，和正文摆在一起不协调。
+ * 细线与 CSS 层的 `--polish-border-subtle` 同值。
+ */
+export interface WorkRowColors {
+  text: string;
+  textActive: string;
+  hairline: string;
+  hoverFill: string;
+}
+
+export function workRowColors(theme: PluginTheme): WorkRowColors {
+  const dark = isDarkColor(theme.colors.surface0) ?? true;
+  return {
+    text: withAlpha(theme.colors.foreground, dark ? 0.55 : 0.6),
+    textActive: theme.colors.foreground,
+    hairline: dark ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.08)",
+    hoverFill: dark ? "rgba(255, 255, 255, 0.045)" : "rgba(0, 0, 0, 0.035)",
+  };
+}

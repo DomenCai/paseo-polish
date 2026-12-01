@@ -1,15 +1,13 @@
 import type { Preferences } from "../../shared/preferences";
 
 /**
- * 骨架的形态 token：V1 的 CSS 层和 V2 的自绘行共用同一份，保证两条路径长得一样。
+ * 骨架的形态 token：桌面 CSS 层和插件自绘行共用同一份，保证两条路径长得一样。
  * 颜色不在这里——一律取 PluginTheme（插件行）或宿主 CSS 变量（CSS 层），以跟随亮/暗主题。
- * 数值归 V1 调校；V2 只读不改。初始值来自 docs/design.md「骨架」一节。
+ * 初始值来自 docs/design.md「骨架」一节。三套骨架的回复正文都用无衬线（跟随 Paseo 界面字体）。
  */
 export interface SkeletonTokens {
   /** 回复正文行高倍数。 */
   bodyLineHeight: number;
-  /** 回复正文字体；null = 跟随 Paseo 的界面字体。 */
-  bodyFontFamily: string | null;
   /** 输入框圆角（px）。 */
   composerRadius: number;
   /** 用户消息气泡圆角（px）。 */
@@ -24,8 +22,14 @@ export interface SkeletonTokens {
   workRowHeight: number;
   /** 展开后组内成员行（单条工具、组内思考）的行高（px）。对照 Claude app 展开列表，比组头略松。 */
   memberRowHeight: number;
-  /** 区域是否用细线分隔（T3）还是靠明暗与留白（Claude）。 */
+  /** 区域是否用细线分隔（T3、Blue Topaz）还是靠明暗与留白（Claude）。 */
   hairlineDividers: boolean;
+  /**
+   * 插件分组的工作组展开后的容器：
+   * card = 透明底加细边框的卡片、成员行之间分隔线、不带图标（对照 Claude Code）；
+   * rail = 无底无框、左侧一条细竖线、成员行带小图标（对照 Codex）。
+   */
+  expandStyle: "card" | "rail";
 }
 
 /**
@@ -35,12 +39,9 @@ export interface SkeletonTokens {
  */
 export const CLAMP_MAX_HEIGHT = 480;
 
-const SERIF_STACK = '"Iowan Old Style", "Charter", "Georgia", "Songti SC", serif';
-
 export const SKELETON_TOKENS: Record<Preferences["skeleton"], SkeletonTokens> = {
   t3: {
     bodyLineHeight: 1.55,
-    bodyFontFamily: null,
     composerRadius: 16,
     bubbleRadius: 12,
     bubblePaddingVertical: 10,
@@ -49,10 +50,10 @@ export const SKELETON_TOKENS: Record<Preferences["skeleton"], SkeletonTokens> = 
     workRowHeight: 28,
     memberRowHeight: 30,
     hairlineDividers: true,
+    expandStyle: "rail",
   },
   claude: {
     bodyLineHeight: 1.68,
-    bodyFontFamily: SERIF_STACK,
     composerRadius: 22,
     bubbleRadius: 18,
     bubblePaddingVertical: 12,
@@ -61,5 +62,19 @@ export const SKELETON_TOKENS: Record<Preferences["skeleton"], SkeletonTokens> = 
     workRowHeight: 32,
     memberRowHeight: 34,
     hairlineDividers: false,
+    expandStyle: "card",
+  },
+  // Blue Topaz 原主题的圆角阶梯是 3 / 5 / 7 / 15px，这里取小圆角；密度与 T3 相同。
+  "blue-topaz": {
+    bodyLineHeight: 1.6,
+    composerRadius: 10,
+    bubbleRadius: 7,
+    bubblePaddingVertical: 10,
+    controlRadius: 5,
+    inlineRadius: 3,
+    workRowHeight: 28,
+    memberRowHeight: 30,
+    hairlineDividers: true,
+    expandStyle: "rail",
   },
 };

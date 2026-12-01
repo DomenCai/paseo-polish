@@ -51,8 +51,9 @@
 
 ## 当前实现模块
 
-- `client/appearance/themes.ts`：常驻注册 T3 Dark、T3 Light、Claude Dark、Claude Light（全部 14 个色槽显式给出，通过 Paseo 对比度下限校验）。2026-12-01 起改为任务 1 的四套。
-- `client/appearance/css-layer.ts`：桌面/网页 `<style id="polish-css">` 修饰层与 `<html data-polish-scheme="dark|light">` 自动检测；`cssLayer=false` 或卸载时完整清理。
+- `client/appearance/themes.ts`：常驻注册 T3 Dark、Claude Light、Blue Topaz Dark、Blue Topaz Light（全部 14 个色槽显式给出，通过 Paseo 对比度下限校验）。
+- `client/appearance/css-layer.ts`：桌面/网页 `<style id="polish-css">` 修饰层与 `<html data-polish-scheme="dark|light">` 自动检测；`cssLayer=false` 或卸载时完整清理。T3 / Claude 输出细线表格，Blue Topaz 输出 `blueTopazMarkdown()` 那套标题、引用块、表格、代码排版。
+- `client/look/colors.ts`：颜色解析与 `workRowColors(theme)`（工作行文字、细线、hover 底色），CSS 层和插件自绘行共用。
 - `client/appearance/failed-tool-call.tsx`：原生分组且 `surfaceFailures=true` 时注册 `tool_call` transformer（id `polish-native-failed-tool-call`），将失败调用渲染为全平台可展开错误行（kind `polish-failed-tool-call`）；`grouping=plugin` 时自动注销，与 V2 互斥。
 - `client/appearance/index.ts`：`installAppearance(client)` 统一组装并订阅偏好变更。
 

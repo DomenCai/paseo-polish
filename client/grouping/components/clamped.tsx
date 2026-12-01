@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
+import { workRowColors } from "../../look/colors";
 import { CLAMP_MAX_HEIGHT } from "../../look/tokens";
 import { useExpanded } from "../expansion";
 
@@ -47,7 +48,7 @@ export function ClampedContent({
           hitSlop={6}
           style={{ paddingVertical: 4, paddingHorizontal: 6, alignSelf: "flex-start" }}
         >
-          <Text style={{ fontSize: 12, color: theme.colors.foregroundMuted }}>
+          <Text style={{ fontSize: 14, lineHeight: 20, color: workRowColors(theme).text }}>
             {showAll ? "Show less" : "Show more"}
           </Text>
         </Pressable>

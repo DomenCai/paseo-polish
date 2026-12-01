@@ -27,11 +27,12 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
         <SettingsCard>
           <SettingsSelect
             label="界面骨架"
-            hint="配色在 设置 → 外观 里选 T3 / Claude 亮暗主题；骨架决定圆角、密度和正文排版"
+            hint="配色在 设置 → 外观 里另选（T3 Dark、Claude Light、Blue Topaz 亮暗）；骨架决定圆角、密度、工具组展开样式和回复排版"
             value={values.skeleton}
             options={[
               { label: "T3（紧凑工作台）", value: "t3" },
               { label: "Claude（舒展阅读）", value: "claude" },
+              { label: "Blue Topaz（笔记式排版）", value: "blue-topaz" },
             ]}
             onValueChange={(skeleton) => update({ skeleton: skeleton as Preferences["skeleton"] })}
           />

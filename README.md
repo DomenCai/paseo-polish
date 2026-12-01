@@ -1,6 +1,6 @@
 # Polish
 
-Paseo 插件：按 T3 Code 或 Claude app 的风格重做界面，并按 Claude / Codex desktop app 的方式折叠聊天里的工作过程。只做界面与交互，不加其他功能。
+Paseo 插件：按 T3 Code、Claude app 或 Obsidian Blue Topaz 的风格重做界面，并按 Claude / Codex desktop app 的方式折叠聊天里的工作过程。只做界面与交互，不加其他功能。
 
 ## 安装
 
@@ -25,7 +25,8 @@ index.server.ts              注册设置、提供 preferences.watch 订阅
 shared/preferences.ts        全部设置项的唯一来源
 client/preferences-store.ts  组件外读取偏好：getPreferences / subscribePreferences
 client/settings/             设置页（已写好全部选项）
-client/look/tokens.ts        两套骨架的形态 token，V1、V2 共用的唯一来源
+client/look/tokens.ts        三套骨架的形态 token，CSS 层和插件自绘行共用的唯一来源
+client/look/colors.ts        颜色解析与工作行配色（正文色降透明度）
 client/appearance/           V1
 client/grouping/             V2
 ```

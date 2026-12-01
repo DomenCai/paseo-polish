@@ -77,9 +77,9 @@
   - 触发宿主 transformer 重算次数：`0` 次。
 - **宿主重算触发**：仅当 `structuralSignature`（组结构、分页合并、文本缺口追平或轮次完成折叠状态）变化时按 80ms 节流触发一次 $O(N)$ 重算。
 
-## 工作行样式（2026-12-01 定稿，待实现）
+## 工作行样式（2026-12-01 定稿）
 
-规格见 design.md「插件分组 → 工作组展开后」和「工作行的字号与颜色」。落到 `components/rows.tsx`、`summary.ts`、`client/look/tokens.ts`：
+规格见 design.md「插件分组 → 工作组展开后」和「工作行的字号与颜色」。落在 `components/rows.tsx`、`summary.ts`、`client/look/tokens.ts`（`expandStyle`）和 `client/look/colors.ts`（`workRowColors`）：
 
 - **字号**：组头、成员行、思考行、轮次摘要、失败行、Show more（`clamped.tsx`）统一 14px；右侧元信息 12px。现有的 13 / 12.5 / 11.5 / 12px 全部收掉。
 - **字重**：成员行动词去掉 `fontWeight: "500"`，和对象同字重。

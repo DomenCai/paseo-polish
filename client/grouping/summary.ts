@@ -138,6 +138,17 @@ export function shortPath(filePath: string): string {
   return `${parts[parts.length - 2]}/${parts[parts.length - 1]}`;
 }
 
+/**
+ * 去掉行内 Markdown 标记，供工作行单行预览用（如 Codex 思考标题 `**Checking …**`）。
+ * 只处理粗体 / 斜体记号、行首 # 与引用符、反引号，不做完整 Markdown 解析。
+ */
+export function stripInlineMarkdown(text: string): string {
+  return text
+    .replace(/^\s{0,3}(?:#{1,6}|>)\s+/gm, "")
+    .replace(/(\*\*|__)(.+?)\1/g, "$2")
+    .replace(/`+/g, "");
+}
+
 export function singleLine(text: string, maxLength = 64, appendEllipsis = true): string {
   const compact = text.replace(/\s+/g, " ").trim();
   if (compact.length <= maxLength) return compact;
@@ -201,6 +212,14 @@ export interface ToolRowPresentation {
   verb: string;
   target: string;
   meta: string | null;
+  /** 工具自带的一句话描述；目前 Paseo 只给 sub_agent 保留了 description。 */
+  description: string | null;
+}
+
+/** 工作行上显示的文字：有描述用描述，否则「动词 + 对象」。 */
+export function toolRowLabel(info: ToolRowPresentation): string {
+  if (info.description) return info.description;
+  return info.target ? `${info.verb} ${info.target}` : info.verb;
 }
 
 /** 单条工具调用的紧凑展示文案（组内展开行、失败行、详情弹窗标题共用）。 */
@@ -217,6 +236,7 @@ export function describeToolCall(call: ToolCallTimelineItem): ToolRowPresentatio
         verb: "Run",
         target: singleLine(detail.command || call.name, 72),
         meta: exitMeta,
+        description: null,
       };
     }
     case "read": {
@@ -231,6 +251,7 @@ export function describeToolCall(call: ToolCallTimelineItem): ToolRowPresentatio
         verb: "Read",
         target: shortPath(detail.filePath) || call.name,
         meta: range,
+        description: null,
       };
     }
     case "edit":
@@ -239,6 +260,7 @@ export function describeToolCall(call: ToolCallTimelineItem): ToolRowPresentatio
         verb: "Edit",
         target: shortPath(detail.filePath) || call.name,
         meta: null,
+        description: null,
       };
     case "write":
       return {
@@ -246,6 +268,7 @@ export function describeToolCall(call: ToolCallTimelineItem): ToolRowPresentatio
         verb: "Write",
         target: shortPath(detail.filePath) || call.name,
         meta: null,
+        description: null,
       };
     case "search": {
       const meta =
@@ -259,6 +282,7 @@ export function describeToolCall(call: ToolCallTimelineItem): ToolRowPresentatio
         verb: detail.toolName === "glob" ? "Find" : "Search",
         target: singleLine(detail.query || call.name, 64),
         meta,
+        description: null,
       };
     }
     case "fetch":
@@ -267,6 +291,7 @@ export function describeToolCall(call: ToolCallTimelineItem): ToolRowPresentatio
         verb: "Fetch",
         target: singleLine(detail.url || call.name, 64),
         meta: typeof detail.code === "number" ? String(detail.code) : null,
+        description: null,
       };
     case "worktree_setup":
       return {
@@ -274,6 +299,7 @@ export function describeToolCall(call: ToolCallTimelineItem): ToolRowPresentatio
         verb: "Worktree",
         target: detail.branchName || shortPath(detail.worktreePath) || call.name,
         meta: null,
+        description: null,
       };
     case "sub_agent":
       return {
@@ -281,6 +307,7 @@ export function describeToolCall(call: ToolCallTimelineItem): ToolRowPresentatio
         verb: detail.subAgentType || "Agent",
         target: singleLine(detail.description || call.name, 64),
         meta: detail.actions?.length ? plural(detail.actions.length, "step", "steps") : null,
+        description: detail.description ? singleLine(detail.description, 72) : null,
       };
     case "plan":
       return {
@@ -288,6 +315,7 @@ export function describeToolCall(call: ToolCallTimelineItem): ToolRowPresentatio
         verb: "Plan",
         target: singleLine(detail.text, 64) || "Plan",
         meta: null,
+        description: null,
       };
     case "plain_text":
       return {
@@ -295,6 +323,7 @@ export function describeToolCall(call: ToolCallTimelineItem): ToolRowPresentatio
         verb: detail.label || call.name,
         target: detail.text ? singleLine(detail.text, 64) : "",
         meta: null,
+        description: null,
       };
     case "unknown": {
       const target = extractUnknownSummary(detail.input);
@@ -303,6 +332,7 @@ export function describeToolCall(call: ToolCallTimelineItem): ToolRowPresentatio
         verb: call.name,
         target,
         meta: null,
+        description: null,
       };
     }
   }
