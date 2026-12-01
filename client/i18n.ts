@@ -130,6 +130,10 @@ const en = {
       plain: "Plain",
       notes: "Notes",
     },
+    wrapLines: {
+      label: "Wrap long lines",
+      hint: "Code blocks in replies and tool output in merged groups. When off, long lines don't wrap and scroll sideways. Code blocks follow this only on desktop and web, through the desktop style layer",
+    },
     cssLayer: {
       label: "Desktop style layer",
       hint: "Only applies on the Mac desktop app and the web; turn it off if styles break after a Paseo update. Line height, Markdown style and dividers only take effect in this layer",
@@ -281,6 +285,10 @@ const zhCN = {
       hint: "笔记：彩色标题、强调色引用块、斑马纹表格、加粗行内代码",
       plain: "简约",
       notes: "笔记",
+    },
+    wrapLines: {
+      label: "长行自动换行",
+      hint: "回复里的代码块和合并后的工具输出。关闭时长行不换行，横向滚动。代码块只在桌面和网页上、经由桌面样式层生效",
     },
     cssLayer: {
       label: "桌面样式层",

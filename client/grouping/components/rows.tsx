@@ -57,7 +57,7 @@ export type TurnSummaryRowData = z.output<typeof turnSummaryDataSchema>;
 // --- 共享 Hooks 与样式辅助 -------------------------------------------------
 
 /** 插件行用到的形态：排版风格的 token 加上工作组展开样式。 */
-type RowTokens = StyleTokens & { expandStyle: Preferences["expandStyle"] };
+type RowTokens = StyleTokens & Pick<Preferences, "expandStyle" | "wrapLines">;
 
 // useSyncExternalStore 要求快照稳定：偏好对象没变就返回同一份 token
 let cachedTokens: { prefs: Preferences; tokens: RowTokens } | null = null;
@@ -65,7 +65,10 @@ let cachedTokens: { prefs: Preferences; tokens: RowTokens } | null = null;
 function getRowTokens(): RowTokens {
   const prefs = getPreferences();
   if (cachedTokens?.prefs !== prefs) {
-    cachedTokens = { prefs, tokens: { ...styleTokens(currentStyleOptions(prefs)), expandStyle: prefs.expandStyle } };
+    cachedTokens = {
+      prefs,
+      tokens: { ...styleTokens(currentStyleOptions(prefs)), expandStyle: prefs.expandStyle, wrapLines: prefs.wrapLines },
+    };
   }
   return cachedTokens.tokens;
 }
@@ -231,14 +234,21 @@ function MemberToolRow({
 
       {!compact && expanded ? (
         <View style={styles.memberDetailInline}>
-          <ToolDetailView call={call} theme={theme} tokens={tokens} colors={colors} unbounded={isRunning} />
+          <ToolDetailView
+              call={call}
+              theme={theme}
+              tokens={tokens}
+              colors={colors}
+              unbounded={isRunning}
+              wrapLines={tokens.wrapLines}
+            />
         </View>
       ) : null}
 
       {compact ? (
         <Modal title={label} open={expanded} onOpenChange={(open) => setExpanded(agentId, rowKey, open)}>
           <Modal.Content>
-            <ToolDetailView call={call} theme={theme} tokens={tokens} colors={colors} unbounded />
+            <ToolDetailView call={call} theme={theme} tokens={tokens} colors={colors} unbounded wrapLines={tokens.wrapLines} />
           </Modal.Content>
         </Modal>
       ) : null}

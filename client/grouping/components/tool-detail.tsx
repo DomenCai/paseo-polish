@@ -1,5 +1,5 @@
 import React, { useMemo, useState, type RefObject } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View, type TextStyle } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon, Markdown, copyText } from "@getpaseo/plugin/client/ui";
@@ -17,6 +17,8 @@ interface ToolDetailViewProps {
   colors: WorkRowColors;
   /** 输出区不限高：运行中的调用随输出长高；手机弹窗由弹窗自己滚动。 */
   unbounded: boolean;
+  /** 输出长行自动换行；false 时不换行、横向滚动。 */
+  wrapLines: boolean;
 }
 
 const MONO_FONT = Platform.select({
@@ -29,6 +31,19 @@ const MAX_INLINE_CHARS = 8000;
 const MAX_DIFF_LINES = 400;
 /** 命令框最多这么高，超长的命令（heredoc 等）在框内滚动，不把输出挤出视野。 */
 const HEAD_MAX_HEIGHT = 160;
+
+/** 网页端 Text 默认 pre-wrap，不换行要显式改成 pre（同 Paseo tool-call-details 的 scrollText）；原生在横向 ScrollView 里本来就不换行。 */
+const NO_WRAP_TEXT = Platform.OS === "web" ? ({ whiteSpace: "pre", overflowWrap: "normal" } as unknown as TextStyle) : null;
+
+/** 不换行时把输出包进横向滚动。 */
+function LongLines({ wrap, children }: { wrap: boolean; children: React.ReactNode }) {
+  if (wrap) return <>{children}</>;
+  return (
+    <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator>
+      {children}
+    </ScrollView>
+  );
+}
 
 interface DiffLine {
   kind: "context" | "add" | "remove" | "meta";
@@ -276,25 +291,29 @@ function HeadBox({
   );
 }
 
-function DiffView({ lines, theme }: { lines: DiffLine[]; theme: PluginTheme }) {
+function DiffView({ lines, theme, wrap }: { lines: DiffLine[]; theme: PluginTheme; wrap: boolean }) {
   const { t } = useTranslation(messages);
   return (
     <View>
-      {lines.slice(0, MAX_DIFF_LINES).map((line, index) => {
-        const color =
-          line.kind === "add"
-            ? theme.colors.statusSuccess
-            : line.kind === "remove"
-              ? theme.colors.statusDanger
-              : line.kind === "meta"
-                ? theme.colors.foregroundMuted
-                : theme.colors.foreground;
-        return (
-          <Text key={index} selectable style={[styles.mono, { color, fontFamily: MONO_FONT }]}>
-            {line.text}
-          </Text>
-        );
-      })}
+      <LongLines wrap={wrap}>
+        <View>
+          {lines.slice(0, MAX_DIFF_LINES).map((line, index) => {
+            const color =
+              line.kind === "add"
+                ? theme.colors.statusSuccess
+                : line.kind === "remove"
+                  ? theme.colors.statusDanger
+                  : line.kind === "meta"
+                    ? theme.colors.foregroundMuted
+                    : theme.colors.foreground;
+            return (
+              <Text key={index} selectable style={[styles.mono, { color, fontFamily: MONO_FONT }, wrap ? null : NO_WRAP_TEXT]}>
+                {line.text}
+              </Text>
+            );
+          })}
+        </View>
+      </LongLines>
       {lines.length > MAX_DIFF_LINES ? (
         <Text style={[styles.sectionLabel, { color: theme.colors.foregroundMuted }]}>
           {t("detail.moreLines", { count: lines.length - MAX_DIFF_LINES })}
@@ -304,19 +323,21 @@ function DiffView({ lines, theme }: { lines: DiffLine[]; theme: PluginTheme }) {
   );
 }
 
-function BodySectionView({ section, theme }: { section: BodySection; theme: PluginTheme }) {
+function BodySectionView({ section, theme, wrap }: { section: BodySection; theme: PluginTheme; wrap: boolean }) {
   const { t } = useTranslation(messages);
   const truncated = useMemo(() => (section.kind === "text" ? truncateText(section.text, t) : ""), [section, t]);
-  if (section.kind === "diff") return <DiffView lines={section.lines} theme={theme} />;
+  if (section.kind === "diff") return <DiffView lines={section.lines} theme={theme} wrap={wrap} />;
   if (section.kind === "markdown") return <Markdown>{section.text}</Markdown>;
   return (
     <View>
       {section.label ? (
         <Text style={[styles.sectionLabel, { color: theme.colors.foregroundMuted }]}>{t(`detail.${section.label}`)}</Text>
       ) : null}
-      <Text selectable style={[styles.mono, { color: theme.colors.foreground, fontFamily: MONO_FONT }]}>
-        {truncated}
-      </Text>
+      <LongLines wrap={wrap}>
+        <Text selectable style={[styles.mono, { color: theme.colors.foreground, fontFamily: MONO_FONT }, wrap ? null : NO_WRAP_TEXT]}>
+          {truncated}
+        </Text>
+      </LongLines>
     </View>
   );
 }
@@ -325,7 +346,7 @@ function BodySectionView({ section, theme }: { section: BodySection; theme: Plug
  * 第三层工具调用详情，桌面就地展开和手机弹窗共用。
  * 命令（路径、查询）固定在顶部的细框里，带很弱的底色；输出在下面，无框无底色，超出限高时只有输出区滚动。
  */
-export function ToolDetailView({ call, theme, tokens, colors, unbounded }: ToolDetailViewProps) {
+export function ToolDetailView({ call, theme, tokens, colors, unbounded, wrapLines }: ToolDetailViewProps) {
   const { t } = useTranslation(messages);
   const { head, body } = useMemo(() => splitDetail(call), [call]);
   const errorText = call.status === "failed" ? formatErrorText(call.error) : "";
@@ -344,7 +365,7 @@ export function ToolDetailView({ call, theme, tokens, colors, unbounded }: ToolD
               </Text>
             ) : null}
             {body.map((section, index) => (
-              <BodySectionView key={index} section={section} theme={theme} />
+              <BodySectionView key={index} section={section} theme={theme} wrap={wrapLines} />
             ))}
           </View>
         </ScrollBox>

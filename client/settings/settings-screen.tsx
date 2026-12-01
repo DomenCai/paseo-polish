@@ -99,6 +99,12 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
             </>
           ) : null}
           <SettingsSwitch
+            label={t("settings.wrapLines.label")}
+            hint={t("settings.wrapLines.hint")}
+            value={values.wrapLines}
+            onValueChange={(wrapLines) => update({ wrapLines })}
+          />
+          <SettingsSwitch
             label={t("settings.cssLayer.label")}
             hint={t("settings.cssLayer.hint")}
             value={values.cssLayer}

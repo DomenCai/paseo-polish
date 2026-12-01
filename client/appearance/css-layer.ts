@@ -153,7 +153,7 @@ ${MD} :is(code, [data-paseo-markdown-tag="code"]):not([data-paseo-markdown-tag="
 `;
 }
 
-function buildCss(t: StyleTokens): string {
+function buildCss(t: StyleTokens, wrapLines: boolean): string {
   // 输入框：核对 ComposerDock 源码后确认桌面端输入栏与消息列表垂直并排，消息不从下方滚过，故不加毛玻璃。
   // 不用分隔线时（舒展）靠更柔和的大阴影和留白区分，气泡也不描边。
   const soft = !t.dividers;
@@ -309,6 +309,14 @@ ${t.notesMarkdown ? notesMarkdown(t) : hairlineTables}
   box-decoration-break: clone !important;
 }
 
+${wrapLines ? "" : `/* 4a. 代码块不换行、横向滚动（设置「长行自动换行」关闭时）。滚动放在里层文字上，
+   复制按钮挂在外层容器、不随内容滚走。用户明确要的行为，是装饰属性红线之外的例外。 */
+[data-testid="assistant-message"] [data-paseo-markdown-tag="pre"] > [data-paseo-markdown-tag="code"] {
+  white-space: pre !important;
+  overflow-wrap: normal !important;
+  overflow-x: auto !important;
+}
+`}
 /* 4b. 文件链接小标签：透明底 + 细边框，不改文字色，对比度与原链接一致。
    padding 用 em 以随字号缩放，与行内代码同理，不进 tokens。 */
 ${fileLink} {
@@ -445,7 +453,7 @@ div:has(> [data-testid="left-sidebar-resize-handle"]) {
 }
 
 export interface CssLayerController {
-  sync(prefs: Pick<Preferences, "style" | "customStyle" | "cssLayer">): void;
+  sync(prefs: Pick<Preferences, "style" | "customStyle" | "cssLayer" | "wrapLines">): void;
   dispose(): void;
 }
 
@@ -536,7 +544,7 @@ export function createCssLayer(): CssLayerController {
         style.id = STYLE_ID;
         doc.head.appendChild(style);
       }
-      style.textContent = buildCss(styleTokens(currentStyleOptions(prefs)));
+      style.textContent = buildCss(styleTokens(currentStyleOptions(prefs)), prefs.wrapLines);
     },
     dispose() {
       active = false;
