@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useSyncExternalStore } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { Icon, Markdown, Modal } from "@getpaseo/plugin/client/ui";
@@ -305,6 +305,18 @@ function MemberReasoningRow({
 
 // --- 可复用的块级视图（顶层与 Codex 轮次展开共用） --------------------------
 
+/**
+ * 工具组展开内容的 150ms 淡入：只动 opacity，不改布局，位置在第一帧就到位，
+ * 不和宿主时间线的锚定纠偏打架。工具组不再裁切（不给 Show more），点标题即全部展开或收起。
+ */
+function FadeIn({ children }: { children: React.ReactNode }) {
+  const [opacity] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    Animated.timing(opacity, { toValue: 1, duration: 150, useNativeDriver: true }).start();
+  }, [opacity]);
+  return <Animated.View style={{ opacity }}>{children}</Animated.View>;
+}
+
 function WorkGroupBlock({
   agentId,
   group,
@@ -380,7 +392,7 @@ function WorkGroupBlock({
               : { backgroundColor: theme.colors.surface1, borderRadius: tokens.controlRadius, paddingVertical: 6, paddingHorizontal: 8 },
           ]}
         >
-          <ClampedContent agentId={agentId} rowKey={group.key} theme={theme} disabled={isRunning}>
+          <FadeIn>
             {group.members.map((member) =>
               member.kind === "tool_call" ? (
                 <MemberToolRow
@@ -403,7 +415,7 @@ function WorkGroupBlock({
                 />
               ),
             )}
-          </ClampedContent>
+          </FadeIn>
         </View>
       ) : null}
     </View>
