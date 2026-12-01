@@ -10,6 +10,7 @@ import { currentStyleOptions, styleTokens, type StyleTokens } from "../../look/t
 import type { Preferences } from "../../../shared/preferences";
 import { getPreferences, subscribePreferences } from "../../preferences-store";
 import { setExpanded, useExpanded } from "../expansion";
+import { usePathDisplay } from "../paths";
 import { getActiveReplicaManager, useReplicaRow } from "../replica";
 import { messages } from "../../i18n";
 import {
@@ -57,7 +58,7 @@ export type TurnSummaryRowData = z.output<typeof turnSummaryDataSchema>;
 // --- 共享 Hooks 与样式辅助 -------------------------------------------------
 
 /** 插件行用到的形态：排版风格的 token 加上工作组展开样式。 */
-type RowTokens = StyleTokens & Pick<Preferences, "expandStyle" | "wrapLines">;
+type RowTokens = StyleTokens & Pick<Preferences, "expandStyle" | "wrapLines" | "shortenPaths">;
 
 // useSyncExternalStore 要求快照稳定：偏好对象没变就返回同一份 token
 let cachedTokens: { prefs: Preferences; tokens: RowTokens } | null = null;
@@ -67,7 +68,12 @@ function getRowTokens(): RowTokens {
   if (cachedTokens?.prefs !== prefs) {
     cachedTokens = {
       prefs,
-      tokens: { ...styleTokens(currentStyleOptions(prefs)), expandStyle: prefs.expandStyle, wrapLines: prefs.wrapLines },
+      tokens: {
+        ...styleTokens(currentStyleOptions(prefs)),
+        expandStyle: prefs.expandStyle,
+        wrapLines: prefs.wrapLines,
+        shortenPaths: prefs.shortenPaths,
+      },
     };
   }
   return cachedTokens.tokens;
@@ -156,7 +162,8 @@ function MemberToolRow({
   const [hovered, setHovered] = useState(false);
 
   const { t } = useTranslation(messages);
-  const info = describeToolCall(call, t);
+  const paths = usePathDisplay(agentId, tokens.shortenPaths);
+  const info = describeToolCall(call, t, paths);
   const label = toolRowLabel(info);
   const isRunning = call.status === "running";
   const isFailed = call.status === "failed";
@@ -241,6 +248,7 @@ function MemberToolRow({
               colors={colors}
               unbounded={isRunning}
               wrapLines={tokens.wrapLines}
+              paths={paths}
             />
         </View>
       ) : null}
@@ -248,7 +256,15 @@ function MemberToolRow({
       {compact ? (
         <Modal title={label} open={expanded} onOpenChange={(open) => setExpanded(agentId, rowKey, open)}>
           <Modal.Content>
-            <ToolDetailView call={call} theme={theme} tokens={tokens} colors={colors} unbounded wrapLines={tokens.wrapLines} />
+            <ToolDetailView
+              call={call}
+              theme={theme}
+              tokens={tokens}
+              colors={colors}
+              unbounded
+              wrapLines={tokens.wrapLines}
+              paths={paths}
+            />
           </Modal.Content>
         </Modal>
       ) : null}
@@ -378,9 +394,10 @@ function WorkGroupBlock({
   const [hovered, setHovered] = useState(false);
   const isRunning = group.status === "running";
   const { t } = useTranslation(messages);
+  const paths = usePathDisplay(agentId, tokens.shortenPaths);
   const headerText = isRunning
     ? group.activeStep
-      ? describeCurrentStep(group.activeStep, t)
+      ? describeCurrentStep(group.activeStep, t, paths)
       : t("work.working")
     : formatWorkSummary(countMembers(group.members), t);
 

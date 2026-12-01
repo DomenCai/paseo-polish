@@ -30,6 +30,8 @@ export const preferencesSchema = z.object({
   wrapLines: z.boolean().default(false),
   /** 合并工具调用：true = 插件分组引擎（实验性）；false = Paseo 原生分组。 */
   mergeTools: z.boolean().default(false),
+  /** 缩短路径：workspace 内的文件显示相对路径，home 下显示 ~；命令里只换 home。仅 mergeTools 生效，复制仍是原文。 */
+  shortenPaths: z.boolean().default(true),
   /** 工作组展开后的容器：rail = 左侧细竖线、成员行带图标；card = 细边框卡片、行间分隔线、不带图标。仅 mergeTools 生效。 */
   expandStyle: z.enum(["rail", "card"]).default("rail"),
   /** 思考过程：grouped = 并入工具组；separate = 单独折叠成 “Thought ›” 行。仅 mergeTools 生效。 */

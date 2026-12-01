@@ -144,6 +144,10 @@ const en = {
       label: "Merge tool calls",
       hint: "On: the plugin merges agent work itself and shows the current step while running (experimental; each open chat fetches its timeline once more and stays subscribed, and collapsed content can't be found with Ctrl+F). Off: use Paseo's native grouping",
     },
+    shortenPaths: {
+      label: "Shorten paths",
+      hint: "Files in the workspace show relative paths, other paths under your home folder start with ~, and commands show ~ for the home folder. Copying still gives the full path",
+    },
     expandStyle: {
       label: "Expanded style",
       hint: "Card: thin border and row dividers, no icons. Rail: no border, a thin line on the left, step icons",
@@ -299,6 +303,10 @@ const zhCN = {
     mergeTools: {
       label: "合并工具调用",
       hint: "打开：插件自己合并工作过程，运行中显示当前步骤（实验性；每个打开的会话会额外拉取一次时间线并保持订阅，收起内容 Ctrl+F 搜不到）。关闭：用 Paseo 原生分组",
+    },
+    shortenPaths: {
+      label: "缩短路径",
+      hint: "workspace 里的文件显示相对路径，home 下的其他路径显示成 ~ 开头，命令里的 home 也显示成 ~。复制时仍是完整路径",
     },
     expandStyle: {
       label: "展开样式",

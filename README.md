@@ -23,6 +23,7 @@ paseo plugin install git:https://github.com/DomenCai/paseo-polish.git
 index.client.tsx             注册接线（并行开发期间不改）
 index.server.ts              注册设置、提供 preferences.watch 订阅
 shared/preferences.ts        全部设置项的唯一来源
+shared/home.ts               home.directory RPC（daemon 的 home 目录，用于缩短路径）
 client/preferences-store.ts  组件外读取偏好：getPreferences / subscribePreferences
 client/settings/             设置页（已写好全部选项）
 client/look/tokens.ts        排版风格的预设与形态 token，CSS 层和插件自绘行共用的唯一来源

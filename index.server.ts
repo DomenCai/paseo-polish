@@ -1,4 +1,6 @@
+import { homedir } from "node:os";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { homeDirectoryRpc } from "./shared/home";
 import { preferences, preferencesWatch, type Preferences } from "./shared/preferences";
 
 export default function contribute(server: PluginServerContext) {
@@ -13,6 +15,8 @@ export default function contribute(server: PluginServerContext) {
     signal.addEventListener("abort", stop, { once: true });
     void settings.read().then(send);
   });
+
+  server.handle(homeDirectoryRpc, () => ({ home: homedir() }));
 
   return () => {};
 }

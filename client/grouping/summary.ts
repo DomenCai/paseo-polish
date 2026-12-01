@@ -1,5 +1,6 @@
 import type { ToolCallDetail, ToolCallTimelineItem } from "@getpaseo/protocol/agent-types";
 import type { Translate } from "../i18n";
+import type { PathDisplay } from "./paths";
 import type { FoldedTurnPart, WorkMember } from "./types";
 
 const SEARCH_NAME_PATTERN = /(?:^|[_.:/])(?:web_search|llm_context|grep|glob|search)$/i;
@@ -145,7 +146,7 @@ function withSingleEllipsis(text: string): string {
 }
 
 /** 运行中组头显示的“当前步骤”文案。 */
-export function describeCurrentStep(member: WorkMember, t: Translate): string {
+export function describeCurrentStep(member: WorkMember, t: Translate, paths: PathDisplay): string {
   if (member.kind === "reasoning") {
     return t("work.thinking");
   }
@@ -154,7 +155,7 @@ export function describeCurrentStep(member: WorkMember, t: Translate): string {
   switch (detail.type) {
     case "shell":
       return detail.command
-        ? withSingleEllipsis(t("step.running", { target: singleLine(detail.command, 56, false) }))
+        ? withSingleEllipsis(t("step.running", { target: singleLine(paths.text(detail.command), 56, false) }))
         : t("step.runningCommand");
     case "read":
       return detail.filePath ? withSingleEllipsis(t("step.reading", { path: shortPath(detail.filePath) })) : t("step.readingFile");
@@ -205,7 +206,7 @@ export function toolRowLabel(info: ToolRowPresentation): string {
 }
 
 /** 单条工具调用的紧凑展示文案（组内展开行、失败行、详情弹窗标题共用）。 */
-export function describeToolCall(call: ToolCallTimelineItem, t: Translate): ToolRowPresentation {
+export function describeToolCall(call: ToolCallTimelineItem, t: Translate, paths: PathDisplay): ToolRowPresentation {
   const detail: ToolCallDetail = call.detail;
   switch (detail.type) {
     case "shell": {
@@ -216,7 +217,7 @@ export function describeToolCall(call: ToolCallTimelineItem, t: Translate): Tool
       return {
         icon: "Terminal",
         verb: t("tool.run"),
-        target: singleLine(detail.command || call.name, 72),
+        target: singleLine(paths.text(detail.command || call.name), 72),
         meta: exitMeta,
         description: null,
       };
@@ -262,7 +263,7 @@ export function describeToolCall(call: ToolCallTimelineItem, t: Translate): Tool
       return {
         icon: "Search",
         verb: t(detail.toolName === "glob" ? "tool.find" : "tool.search"),
-        target: singleLine(detail.query || call.name, 64),
+        target: singleLine(paths.text(detail.query || call.name), 64),
         meta,
         description: null,
       };

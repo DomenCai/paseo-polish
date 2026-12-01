@@ -133,6 +133,13 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
               onValueChange={(expandStyle) => update({ expandStyle: expandStyle as Preferences["expandStyle"] })}
             />
           ) : null}
+          <SettingsSwitch
+            label={t("settings.shortenPaths.label")}
+            hint={merged ? t("settings.shortenPaths.hint") : mergedOnlyHint}
+            disabled={!merged}
+            value={values.shortenPaths}
+            onValueChange={(shortenPaths) => update({ shortenPaths })}
+          />
           <SettingsSelect
             label={t("settings.thinking.label")}
             hint={merged ? t("settings.thinking.hint") : mergedOnlyHint}

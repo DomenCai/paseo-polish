@@ -7,6 +7,7 @@ import type { ToolCallDetail, ToolCallTimelineItem } from "@getpaseo/protocol/ag
 import type { WorkRowColors } from "../../look/colors";
 import type { StyleTokens } from "../../look/tokens";
 import { messages, type Translate } from "../../i18n";
+import type { PathDisplay } from "../paths";
 import { formatErrorText } from "../summary";
 import { ScrollBox } from "./scroll-box";
 
@@ -19,6 +20,7 @@ interface ToolDetailViewProps {
   unbounded: boolean;
   /** 输出长行自动换行；false 时不换行、横向滚动。 */
   wrapLines: boolean;
+  paths: PathDisplay;
 }
 
 const MONO_FONT = Platform.select({
@@ -52,7 +54,14 @@ interface DiffLine {
 
 /** 顶部固定的命令框：命令、路径、查询、URL 这类「调用了什么」。退出码、行号范围等元信息已在成员行上，这里不重复。 */
 interface DetailHead {
+  /** 显示的文字（路径已按 PathDisplay 缩写）。 */
   text: string;
+  /** 复制的原文：完整绝对路径、未缩写的命令。 */
+  copy: string;
+}
+
+function headOf(raw: string, shown: string): DetailHead {
+  return { text: shown, copy: raw };
 }
 
 /** 输出区分段标题，对应翻译键 detail.<label>。 */
@@ -106,39 +115,39 @@ function textSection(label: SectionLabel | undefined, value: string | undefined 
 }
 
 /** 把一次调用拆成「顶部命令框」和「下方输出」。 */
-function splitDetail(call: ToolCallTimelineItem): { head: DetailHead | null; body: BodySection[] } {
+function splitDetail(call: ToolCallTimelineItem, paths: PathDisplay): { head: DetailHead | null; body: BodySection[] } {
   const detail: ToolCallDetail = call.detail;
   switch (detail.type) {
     case "shell":
       return {
-        head: detail.command ? { text: `$ ${detail.command}` } : null,
+        head: detail.command ? headOf(`$ ${detail.command}`, `$ ${paths.text(detail.command)}`) : null,
         body: textSection(undefined, detail.output),
       };
 
     case "read":
-      return { head: { text: detail.filePath }, body: textSection(undefined, detail.content) };
+      return { head: headOf(detail.filePath, paths.path(detail.filePath)), body: textSection(undefined, detail.content) };
 
     case "edit": {
       const lines = detail.unifiedDiff
         ? parseUnifiedDiff(detail.unifiedDiff)
         : buildSimpleDiff(detail.oldString, detail.newString);
       return {
-        head: { text: detail.filePath },
+        head: headOf(detail.filePath, paths.path(detail.filePath)),
         body: lines.length > 0 ? [{ kind: "diff", lines }] : [],
       };
     }
 
     case "write":
       return {
-        head: { text: detail.filePath },
+        head: headOf(detail.filePath, paths.path(detail.filePath)),
         body: textSection(undefined, detail.content),
       };
 
     case "search": {
       return {
-        head: { text: detail.query },
+        head: headOf(detail.query, paths.text(detail.query)),
         body: [
-          ...textSection("matchedFiles", detail.filePaths?.join("\n")),
+          ...textSection("matchedFiles", detail.filePaths?.map((path) => paths.path(path)).join("\n")),
           ...textSection("results", detail.webResults?.map((r) => `${r.title}\n${r.url}`).join("\n\n")),
           ...textSection("matches", detail.content),
         ],
@@ -147,13 +156,13 @@ function splitDetail(call: ToolCallTimelineItem): { head: DetailHead | null; bod
 
     case "fetch":
       return {
-        head: { text: detail.url },
+        head: headOf(detail.url, detail.url),
         body: textSection(undefined, detail.result),
       };
 
     case "sub_agent":
       return {
-        head: detail.description ? { text: detail.description } : null,
+        head: detail.description ? headOf(detail.description, detail.description) : null,
         body: [
           ...textSection(
             "actions",
@@ -167,7 +176,10 @@ function splitDetail(call: ToolCallTimelineItem): { head: DetailHead | null; bod
 
     case "worktree_setup":
       return {
-        head: { text: `${detail.branchName} · ${detail.worktreePath}` },
+        head: headOf(
+          `${detail.branchName} · ${detail.worktreePath}`,
+          `${detail.branchName} · ${paths.path(detail.worktreePath)}`,
+        ),
         body: textSection(undefined, detail.log),
       };
 
@@ -180,7 +192,7 @@ function splitDetail(call: ToolCallTimelineItem): { head: DetailHead | null; bod
     case "unknown": {
       const input = stringifyUnknown(detail.input);
       return {
-        head: input ? { text: input } : null,
+        head: input ? headOf(input, paths.text(input)) : null,
         body: textSection(undefined, stringifyUnknown(detail.output)),
       };
     }
@@ -286,7 +298,7 @@ function HeadBox({
           {head.text}
         </Text>
       </ScrollView>
-      <CopyButton value={head.text} theme={theme} />
+      <CopyButton value={head.copy} theme={theme} />
     </View>
   );
 }
@@ -346,9 +358,9 @@ function BodySectionView({ section, theme, wrap }: { section: BodySection; theme
  * 第三层工具调用详情，桌面就地展开和手机弹窗共用。
  * 命令（路径、查询）固定在顶部的细框里，带很弱的底色；输出在下面，无框无底色，超出限高时只有输出区滚动。
  */
-export function ToolDetailView({ call, theme, tokens, colors, unbounded, wrapLines }: ToolDetailViewProps) {
+export function ToolDetailView({ call, theme, tokens, colors, unbounded, wrapLines, paths }: ToolDetailViewProps) {
   const { t } = useTranslation(messages);
-  const { head, body } = useMemo(() => splitDetail(call), [call]);
+  const { head, body } = useMemo(() => splitDetail(call, paths), [call, paths]);
   const errorText = call.status === "failed" ? formatErrorText(call.error) : "";
   const radius = Math.max(6, tokens.controlRadius - 2);
   const hasBody = errorText !== "" || body.length > 0;
