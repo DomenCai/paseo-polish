@@ -186,6 +186,8 @@ function buildCss(t: StyleTokens, wrapLines: boolean, accent: ReplyAccent): stri
   const lineSuffix = Array.from({ length: 10 }, (_, digit) => `[href*=":${digit}"]`).join(", ");
   const notWebLink = `[href]:not([href=""], ${nonFileHref}, [href*="://"], [href*="?"], [href^="/prompts:" i])`;
   const fileLink = `[data-testid="assistant-message"] a:is([href^="file:" i], ${notWebLink}:is(:not([href^="/"]), [href*="."], ${lineSuffix}))`;
+  // 不是网页链接的链接：文件链接加宿主认出的命令链接（/prompts:、/caveman:caveman 等），配色上一起弱一档
+  const appLink = `${MD} a:not([href*="://"], [href^="mailto:" i], [href^="tel:" i])`;
   const fileIcon = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z'/%3E%3Cpath d='M14 2v6h6'/%3E%3C/svg%3E")`;
 
   const workRows = `:is([data-testid="tool-call-group"], [data-testid="tool-call-badge"], [data-testid="turn-summary"])`;
@@ -316,17 +318,18 @@ ${wrapLines ? "" : `/* 4a. 代码块不换行、横向滚动（设置「长行�
   overflow-x: auto !important;
 }
 `}
-/* 4b. 链接用回复强调色。文件链接一屏常有几十个，文字比网页链接弱一档（强调色混入正文色），悬停时恢复完整强调色。
+/* 4b. 链接用回复强调色。文件链接和命令链接（/prompts: 这类）一屏常有很多个，文字比网页链接弱一档（强调色混入正文色），
+   悬停时恢复完整强调色；带 :// 或 mailto:、tel: 的网页链接保持完整强调色。
    颜色同时写到子元素上，盖过宿主写在内层文字上的链接色。 */
 ${MD} a, ${MD} a * {
   color: var(--polish-accent) !important;
 }
 
-${fileLink}, ${fileLink} * {
+${appLink}, ${appLink} * {
   color: color-mix(in oklab, var(--polish-accent) 55%, var(--colors-foreground)) !important;
 }
 
-${fileLink}:hover, ${fileLink}:hover * {
+${appLink}:hover, ${appLink}:hover * {
   color: var(--polish-accent) !important;
 }
 
