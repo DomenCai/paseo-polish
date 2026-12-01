@@ -33,11 +33,10 @@ export interface SkeletonTokens {
 }
 
 /**
- * 展开内容的最大显示高度（px）。超过时裁切并显示 Show more，而不是内部滚动：
- * 嵌套竖向滚动在平板等客户端上与聊天外层滚动冲突。约 480px 约半屏多，
- * 足够看清一段内容又不会把聊天顶出视口。
+ * 宽屏内联展开的具体内容（单条调用详情、思考等）的最大高度（px），超出在框内滚动。
+ * 约 480px 是半屏多，足够看清一段内容又不会把聊天顶出视口。
  */
-export const CLAMP_MAX_HEIGHT = 480;
+export const DETAIL_MAX_HEIGHT = 480;
 
 export const SKELETON_TOKENS: Record<Preferences["skeleton"], SkeletonTokens> = {
   t3: {

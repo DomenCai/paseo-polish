@@ -6,7 +6,7 @@
 
 - V2 可以改：`client/grouping/**`、本文件。
 - 只读：`client/preferences-store.ts`。
-- `client/look/tokens.ts` 是 V1、V2 共用的形态 token 唯一来源（含工作行行高、`CLAMP_MAX_HEIGHT`），改动时同步两边文档。
+- `client/look/tokens.ts` 是 V1、V2 共用的形态 token 唯一来源（含工作行行高、`DETAIL_MAX_HEIGHT`），改动时同步两边文档。
 - 设置页只改 V2 相关选项的文案和提示。
 - 不改：`index.client.tsx`、`index.server.ts`、`shared/preferences.ts`。
 - 入口：`client/grouping/index.ts` 的 `installGrouping(client)`。
@@ -81,7 +81,7 @@
 
 规格见 design.md「插件分组 → 工作组展开后」和「工作行的字号与颜色」。落在 `components/rows.tsx`、`summary.ts`、`client/look/tokens.ts`（`expandStyle`）和 `client/look/colors.ts`（`workRowColors`）：
 
-- **字号**：组头、成员行、思考行、轮次摘要、失败行、Show more（`clamped.tsx`）统一 14px；右侧元信息 12px。现有的 13 / 12.5 / 11.5 / 12px 全部收掉。
+- **字号**：组头、成员行、思考行、轮次摘要、失败行统一 14px；右侧元信息 12px。现有的 13 / 12.5 / 11.5 / 12px 全部收掉。
 - **字重**：成员行动词去掉 `fontWeight: "500"`，和对象同字重。
 - **颜色**：文字用 `theme.colors.foreground` 降透明度（暗色约 55%，亮色约 60%），hover / 展开时变成 `foreground`；动词、对象、元信息、图标、`›` 同一颜色；`statusDanger` 只用在失败图标和失败标记上。不再用 `foregroundMuted`。
 - **展开容器**：按骨架分两种，取值放进 `SkeletonTokens`（比如加一个展开样式字段），不在组件里判断骨架名。
@@ -116,7 +116,7 @@
   - `thinking` 两种模式、`turnFold` 两种模式、`surfaceFailures` 开关的效果都符合 design.md。
   - 三层展开都能用；滚出屏幕再滚回来，展开状态保持。
   - 工作行：三套骨架下截图，和 Claude Code、Codex 的展开样式并排对比；字号统一、层级只靠颜色，思考标题不出现 `**`。
-  - 展开后页面只有聊天一层竖向滚动；工作组展开不裁切、150ms 淡入；组内具体内容（单条调用详情、思考等）超过 480px 才出现 Show more / Show less，重挂后状态保持。
+  - 工作组展开不限高、150ms 淡入；宽屏下具体内容（单条调用详情、思考、失败行、中间回复）超过 480px 在框内滚动，没有 Show more；运行中的工具和流式思考不限高。
   - 长会话（几百个工具调用）里翻历史不卡、不错位。
 - 切回 `grouping=native` 后，所有插件行消失，原生分组恢复。
 - iOS：同一会话能显示组行和思考行，详情用 Modal 打开，不报错。

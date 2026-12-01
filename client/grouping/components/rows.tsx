@@ -26,7 +26,7 @@ import type {
   WorkGroup,
   WorkMember,
 } from "../types";
-import { ClampedContent } from "./clamped";
+import { ScrollBox } from "./scroll-box";
 import { ShimmerText } from "./shimmer-text";
 import { ToolDetailView } from "./tool-detail";
 
@@ -200,9 +200,9 @@ function MemberToolRow({
 
       {!compact && expanded ? (
         <View style={styles.memberDetailInline}>
-          <ClampedContent agentId={agentId} rowKey={rowKey} theme={theme} disabled={isRunning}>
+          <ScrollBox disabled={isRunning}>
             <ToolDetailView call={call} theme={theme} tokens={tokens} />
-          </ClampedContent>
+          </ScrollBox>
         </View>
       ) : null}
 
@@ -286,9 +286,9 @@ function MemberReasoningRow({
 
       {!compact && expanded ? (
         <View style={styles.reasoningBodyInline}>
-          <ClampedContent agentId={agentId} rowKey={member.key} theme={theme} disabled={member.streaming}>
+          <ScrollBox disabled={member.streaming}>
             <Markdown>{member.text}</Markdown>
-          </ClampedContent>
+          </ScrollBox>
         </View>
       ) : null}
 
@@ -311,7 +311,7 @@ function MemberReasoningRow({
 
 /**
  * 工具组展开内容的 150ms 淡入：只动 opacity，不改布局，位置在第一帧就到位，
- * 不和宿主时间线的锚定纠偏打架。工具组不再裁切（不给 Show more），点标题即全部展开或收起。
+ * 不和宿主时间线的锚定纠偏打架。工具组本身不限高，点标题即全部展开或收起。
  */
 function FadeIn({ children }: { children: React.ReactNode }) {
   const [opacity] = useState(() => new Animated.Value(0));
@@ -466,9 +466,9 @@ function ThinkingBlock({
 
       {expanded && group.combinedText ? (
         <View style={[expandedContainerStyle(tokens, colors), styles.expandedText]}>
-          <ClampedContent agentId={agentId} rowKey={group.key} theme={theme} disabled={group.streaming}>
+          <ScrollBox disabled={group.streaming}>
             <Markdown>{group.combinedText}</Markdown>
-          </ClampedContent>
+          </ScrollBox>
         </View>
       ) : null}
     </View>
@@ -538,9 +538,9 @@ function FailedToolBlock({
 
       {!compact && expanded ? (
         <View style={[expandedContainerStyle(tokens, colors, theme.colors.statusDanger), styles.expandedText]}>
-          <ClampedContent agentId={agentId} rowKey={row.key} theme={theme}>
+          <ScrollBox>
             <ToolDetailView call={row.call} theme={theme} tokens={tokens} />
-          </ClampedContent>
+          </ScrollBox>
         </View>
       ) : null}
 
@@ -652,9 +652,9 @@ function FoldedTurnBlock({
             }
             return (
               <View key={part.key} style={styles.intermediateReply}>
-                <ClampedContent agentId={agentId} rowKey={part.key} theme={theme}>
+                <ScrollBox>
                   <Markdown>{part.text}</Markdown>
-                </ClampedContent>
+                </ScrollBox>
               </View>
             );
           })}
