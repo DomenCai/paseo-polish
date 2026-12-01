@@ -15,7 +15,7 @@
 
 ### 1. 四套配色
 
-用 `client.addTheme` 注册 T3 Dark、Claude Light、Blue Topaz Dark、Blue Topaz Light，十四个颜色都给出，不依赖 Paseo 派生。主题始终注册，不跟着偏好变。各套的取色来源和关键色值见 design.md「配色」。
+用 `client.addTheme` 注册 深墨、暖纸、炭灰、素白（原 T3 Dark、Claude Light、Blue Topaz Dark、Blue Topaz Light），十四个颜色都给出，不依赖 Paseo 派生。主题始终注册，不跟着偏好变。各套的取色来源和关键色值见 design.md「配色」。
 - 从 `POLISH_THEMES` 里删掉 T3 Light 和 Claude Dark。
 - Blue Topaz 两套按 design.md 的色值落到 14 个色槽，再按对比度下限微调（亮色次要文字要加深，`surface3` / `surface4` 要拉开）。
 - 暗色重点打磨：surface 层级要能分辨，sidebar 的 hover / selected 要清楚，三级文字（foregroundExtraMuted）要够对比。可以参考 `APP/styles/theme-contrast.test.ts` 的对比度下限。
@@ -52,7 +52,7 @@
 
 ## 当前实现模块
 
-- `client/appearance/themes.ts`：常驻注册 T3 Dark、Claude Light、Blue Topaz Dark、Blue Topaz Light（全部 14 个色槽显式给出，通过 Paseo 对比度下限校验）。
+- `client/appearance/themes.ts`：常驻注册 深墨、暖纸、炭灰、素白（全部 14 个色槽显式给出，通过 Paseo 对比度下限校验）。
 - `client/appearance/css-layer.ts`：桌面/网页 `<style id="polish-css">` 修饰层与 `<html data-polish-scheme="dark|light">` 自动检测；`cssLayer=false` 或卸载时完整清理。T3 / Claude 输出细线表格，Blue Topaz 输出 `blueTopazMarkdown()` 那套标题、引用块、表格、代码排版。
 - `client/look/colors.ts`：颜色解析与 `workRowColors(theme)`（工作行文字、细线、hover 底色），CSS 层和插件自绘行共用。
 - `client/appearance/index.ts`：`installAppearance(client)` 统一组装并订阅偏好变更。

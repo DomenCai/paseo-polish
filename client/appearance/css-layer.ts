@@ -81,16 +81,16 @@ const tableCell = `:is(th, td, [data-paseo-markdown-tag="th"], [data-paseo-markd
 
 /**
  * Blue Topaz 标题色（取自 Obsidian 主题 Blue Topaz，MIT，Copyright (c) 2020 whyt-byte）。
- * 暗色是原主题的彩虹六色；亮色原主题从 hsl(216 88% 26%) 渐变到 hsl(209 65% 72%)，
- * 后几级叠上 15% 同色底后对比度不到 4.5:1（H5/H6 是 15px 粗体，不算大字），
- * 这里把亮度终点收到 37%，白底与 Claude Light 米白底上六级都不低于 4.5:1。
+ * 原主题六级彩虹色去掉第一级，整体上移一级：H1 用原 H2 色，依次类推，H5、H6 同用原 H6 色。
+ * 标题不加底色。亮色原主题从 hsl(216 88% 26%) 渐变到 hsl(209 65% 72%)，后几级在白底上不到 4.5:1，
+ * 这里把亮度终点收到 37%，白底与暖纸米白底上六级都不低于 4.5:1。
  */
 const BLUE_TOPAZ_HEADINGS: Record<Scheme, readonly string[]> = {
-  dark: ["78 62% 47%", "118 42% 49%", "180 53% 48%", "216 69% 68%", "258 79% 77%", "290 85% 81%"],
-  light: ["216 88% 26%", "215 84% 29%", "214 80% 31%", "212 76% 33%", "211 72% 35%", "209 68% 37%"],
+  dark: ["118 42% 49%", "180 53% 48%", "216 69% 68%", "258 79% 77%", "290 85% 81%", "290 85% 81%"],
+  light: ["215 84% 29%", "214 80% 31%", "212 76% 33%", "211 72% 35%", "209 68% 37%", "209 68% 37%"],
 };
 
-/** Blue Topaz 骨架的 Markdown 排版：彩虹标题、强调色引用块、带表头底色的斑马表格、半透明代码底、加粗行内代码。 */
+/** Blue Topaz 骨架的 Markdown 排版：彩色标题、强调色引用块、带表头底色的斑马表格、半透明代码底、加粗行内代码。 */
 function blueTopazMarkdown(t: SkeletonTokens): string {
   const headings = (["dark", "light"] as const)
     .flatMap((scheme) =>
@@ -98,7 +98,6 @@ function blueTopazMarkdown(t: SkeletonTokens): string {
         (hsl, index) => `
 html[${SCHEME_ATTR}="${scheme}"] ${MD} ${mdTag(`h${index + 1}`)} {
   color: hsl(${hsl}) !important;
-  background-color: hsl(${hsl} / 15%) !important;
 }`,
       ),
     )
@@ -106,11 +105,6 @@ html[${SCHEME_ATTR}="${scheme}"] ${MD} ${mdTag(`h${index + 1}`)} {
 
   return `
 ${headings}
-
-${MD} :is(${[1, 2, 3, 4, 5, 6].map((level) => mdTag(`h${level}`)).join(", ")}) {
-  border-radius: ${t.controlRadius}px !important;
-  padding: 0.1em 0.45em !important;
-}
 
 ${MD} ${mdTag("blockquote")} {
   border-left: 5px solid var(--colors-accent, #2d82cd) !important;

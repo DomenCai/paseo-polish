@@ -198,16 +198,14 @@ function MemberToolRow({
 
       {!compact && expanded ? (
         <View style={styles.memberDetailInline}>
-          <ScrollBox unbounded={isRunning}>
-            <ToolDetailView call={call} theme={theme} tokens={tokens} />
-          </ScrollBox>
+          <ToolDetailView call={call} theme={theme} tokens={tokens} colors={colors} unbounded={isRunning} />
         </View>
       ) : null}
 
       {compact ? (
         <Modal title={label} open={expanded} onOpenChange={(open) => setExpanded(agentId, rowKey, open)}>
           <Modal.Content>
-            <ToolDetailView call={call} theme={theme} tokens={tokens} />
+            <ToolDetailView call={call} theme={theme} tokens={tokens} colors={colors} unbounded />
           </Modal.Content>
         </Modal>
       ) : null}

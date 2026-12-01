@@ -26,13 +26,13 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
       <SettingsSection title="外观">
         <SettingsCard>
           <SettingsSelect
-            label="界面骨架"
-            hint="配色在 设置 → 外观 里另选（T3 Dark、Claude Light、Blue Topaz 亮暗）；骨架决定圆角、密度、工具组展开样式和回复排版"
+            label="排版风格"
+            hint="配色在 设置 → 外观 里另选（深墨、炭灰、暖纸、素白）；排版风格决定正文行高、圆角、密度、分隔线和 Markdown 样式"
             value={values.skeleton}
             options={[
-              { label: "T3（紧凑工作台）", value: "t3" },
-              { label: "Claude（舒展阅读）", value: "claude" },
-              { label: "Blue Topaz（笔记式排版）", value: "blue-topaz" },
+              { label: "紧凑", value: "t3" },
+              { label: "舒展", value: "claude" },
+              { label: "笔记", value: "blue-topaz" },
             ]}
             onValueChange={(skeleton) => update({ skeleton: skeleton as Preferences["skeleton"] })}
           />
@@ -70,12 +70,12 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
           />
           <SettingsSelect
             label="轮次折叠"
-            hint={pluginGrouping ? "Codex 风折叠的中间回复与工作过程 Ctrl+F 搜不到" : pluginOnlyHint}
+            hint={pluginGrouping ? "「只留最后回复」折叠起来的中间回复与工作过程 Ctrl+F 搜不到" : pluginOnlyHint}
             disabled={!pluginGrouping}
             value={values.turnFold}
             options={[
-              { label: "Claude 风：保留全部回复段落", value: "claude" },
-              { label: "Codex 风：完成后只留最后回复", value: "codex" },
+              { label: "保留全部回复段落", value: "claude" },
+              { label: "完成后只留最后回复", value: "codex" },
             ]}
             onValueChange={(turnFold) => update({ turnFold: turnFold as Preferences["turnFold"] })}
           />

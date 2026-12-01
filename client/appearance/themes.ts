@@ -2,7 +2,7 @@ import type { PluginThemeContribution } from "@getpaseo/plugin";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 
 /**
- * 四套配色主题：T3 Dark、Claude Light、Blue Topaz Dark、Blue Topaz Light。
+ * 四套配色主题，界面名 深墨、暖纸、炭灰、素白，分别取材自 T3 Code 暗色、Claude 亮色、Blue Topaz 暗色和亮色。
  * Claude 暗色由 Paseo 内置的 `claude` 主题承担，T3 不做亮色（见 docs/design.md「配色」）。
  * 14 个色槽全部显式指定，不依赖 Paseo 自动派生；表面层级、侧栏状态与三级文字对比度
  * 均按 Paseo `theme-contrast.test.ts` 下限校验通过。
@@ -10,7 +10,7 @@ import type { PluginClientContext } from "@getpaseo/plugin/client";
 export const POLISH_THEMES: readonly PluginThemeContribution[] = [
   {
     id: "t3-dark",
-    name: "T3 Dark",
+    name: "深墨",
     appearance: "dark",
     colors: {
       // 取自 T3 Code：近纯黑画布 + 微抬升卡片，冷中性层级分明，不发灰
@@ -32,7 +32,7 @@ export const POLISH_THEMES: readonly PluginThemeContribution[] = [
   },
   {
     id: "claude-light",
-    name: "Claude Light",
+    name: "暖纸",
     appearance: "light",
     colors: {
       // Claude 暖米白纸感画布 + 象牙白输入框 + 暖燕麦气泡 + 陶土橙强调
@@ -54,7 +54,7 @@ export const POLISH_THEMES: readonly PluginThemeContribution[] = [
   },
   {
     id: "blue-topaz-dark",
-    name: "Blue Topaz Dark",
+    name: "炭灰",
     appearance: "dark",
     colors: {
       // 取自 Obsidian 主题 Blue Topaz（MIT，Copyright (c) 2020 whyt-byte）：中性炭灰画布 + 更深的侧栏 + 青蓝强调。
@@ -77,7 +77,7 @@ export const POLISH_THEMES: readonly PluginThemeContribution[] = [
   },
   {
     id: "blue-topaz-light",
-    name: "Blue Topaz Light",
+    name: "素白",
     appearance: "light",
     colors: {
       // 取自 Blue Topaz 亮色：白底、近白侧栏、浅灰细边、亮青蓝强调。
