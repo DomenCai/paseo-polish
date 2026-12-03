@@ -22,9 +22,9 @@
 
 ### 2. 桌面 CSS 修饰层
 
-- 只在 `typeof document !== "undefined"` 时安装，往 `document.head` 写一个 `<style id="polish-css">`。
+- 只在 `typeof document !== "undefined"` 时安装，往 `document.head` 写一个 `<style id="polish-css">`。每个实例只增删自己写入的那个元素。
 - 内容由排版风格（`style` / `customStyle`）决定；`cssLayer=false` 时整块移除。偏好变化时重写。
-- 自己判断当前亮/暗（Paseo 不在 `<html>` 上标记），写到 `<html data-polish-scheme="dark|light">`，CSS 里的细边、高光、阴影、滚动条按它分支。
+- 自己判断当前亮/暗（Paseo 不在 `<html>` 上标记），写到 `<html data-polish-scheme="dark|light">`，CSS 里的细边、高光、阴影、滚动条按它分支。这个属性按页面上的实际值比较，并监听它被删除：被别的实例删掉后会补回，否则 `--polish-accent` 为空，`color-mix` 失效，笔记风格的标题会变成黑色。
 - 形态数值一律来自 `client/look/tokens.ts`；颜色用 Paseo 的 CSS 变量或 `color-mix`，以便跟随主题。
 
 **红线**（改坏了也只能是“退回原生样式”，不能白屏或错位）：
@@ -72,7 +72,7 @@
 
 ## 已知限制
 
-- 多个 daemon 同时安装并启用 Polish 时，桌面/网页端共用的 `<style id="polish-css">` 与 `<html data-polish-scheme>` 会相互覆盖。
+- Paseo 客户端按 host 分别加载插件。多个 daemon 都装了 Polish 时，同一页面里有多个实例，各写一份样式，后插入的生效；各 host 的 Polish 偏好不同时，以后插入的那份为准。某个 host 断线重连会卸载并重建它的实例。
 - 文件链接判据靠 `href` 字符串，拿不到宿主的语义分类：
   - `/` 开头的 `href` 必须含 `.` 或“`:`+数字”行号才算文件，所以带点的已注册命令（如 `/review.v2`）会被误标，整个 `href` 不含 `.` 也没有行号的绝对路径（如 `/repo/Dockerfile`）会被漏标；
   - 非文件协议只排除常见的几种，排除名单之外的罕见协议（形如 `foo:bar`）会被误标；反过来，`[第 12 行](data:12)`、`geo:12` 这类恰好与协议同名的无扩展名文件链接会被漏标（写成 `./data:12` 仍会命中）；含 `?` 的文件链接（如 `/tmp/a.ts?raw=1`）不加标签。

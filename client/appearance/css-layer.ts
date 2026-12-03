@@ -16,6 +16,7 @@ interface MinimalElement {
   id?: string;
   textContent: string | null;
   firstElementChild: MinimalElement | null;
+  getAttribute(name: string): string | null;
   setAttribute(name: string, value: string): void;
   removeAttribute(name: string): void;
   appendChild(child: MinimalElement): void;
@@ -478,15 +479,16 @@ export function createCssLayer(): CssLayerController {
   }
 
   let active = false;
-  let lastScheme: Scheme | null = null;
+  // 每个 host 上的 Polish 各是一个实例，共处同一页面：样式元素各管各的，配色属性共用。
+  let style: MinimalElement | null = null;
   let observer: MinimalObserver | null = null;
   let mediaQuery: MinimalMediaQueryList | null = null;
   let rafId: number | null = null;
 
+  // 按页面上的实际值比较：别的实例卸载时会删掉这个属性，这里要能补回来。
   const updateScheme = () => {
     const scheme = detectScheme(g);
-    if (scheme === lastScheme) return;
-    lastScheme = scheme;
+    if (doc.documentElement.getAttribute(SCHEME_ATTR) === scheme) return;
     doc.documentElement.setAttribute(SCHEME_ATTR, scheme);
   };
 
@@ -510,7 +512,7 @@ export function createCssLayer(): CssLayerController {
     if (g.MutationObserver) {
       observer = new g.MutationObserver(scheduleSchemeUpdate);
       observer.observe(doc.head, { childList: true, subtree: true, characterData: true });
-      observer.observe(doc.documentElement, { attributes: true, attributeFilter: ["style", "class"] });
+      observer.observe(doc.documentElement, { attributes: true, attributeFilter: ["style", "class", SCHEME_ATTR] });
       if (doc.body) {
         observer.observe(doc.body, { attributes: true, attributeFilter: ["style", "class"] });
       }
@@ -531,12 +533,12 @@ export function createCssLayer(): CssLayerController {
     observer = null;
     mediaQuery?.removeEventListener("change", scheduleSchemeUpdate);
     mediaQuery = null;
-    lastScheme = null;
     doc.documentElement.removeAttribute(SCHEME_ATTR);
   };
 
   const removeStyle = () => {
-    doc.getElementById(STYLE_ID)?.remove();
+    style?.remove();
+    style = null;
   };
 
   return {
@@ -551,7 +553,6 @@ export function createCssLayer(): CssLayerController {
       active = true;
       startWatchingScheme();
 
-      let style = doc.getElementById(STYLE_ID);
       if (!style) {
         style = doc.createElement("style");
         style.id = STYLE_ID;
