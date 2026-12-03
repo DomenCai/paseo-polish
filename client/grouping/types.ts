@@ -90,6 +90,8 @@ export type ItemRole =
   | { kind: "passthrough"; agentId: string };
 
 export interface ReasoningRoleEntry {
+  /** 副本条目的 seqStart，用于记住宿主把这条思考拆在哪里。 */
+  key: string;
   text: string;
   fingerprint: string;
   role: ItemRole;

@@ -405,6 +405,7 @@ export function compileGroupingModel(input: {
       // 按 item 引用缓存已完成思考的全文指纹，避免每次重编译重复哈希历史长思考。
       const fingerprint = cachedItemTextFingerprint(item);
       const record: ReasoningRoleEntry = {
+        key: String(entry.seqStart),
         text: item.text,
         fingerprint,
         role,

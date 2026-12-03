@@ -106,6 +106,21 @@ function allSameRole(roles: readonly ItemRole[]): boolean {
   return true;
 }
 
+function splitKey(agentId: string, entryKey: string): string {
+  return `${agentId}\0${entryKey}`;
+}
+
+function isPrefixCompatible(a: string, b: string): boolean {
+  return a.startsWith(b) || b.startsWith(a);
+}
+
+/** 宿主拆开的思考后半段：头角色改为隐藏进它领的容器，其余角色不变。 */
+function continuationRole(role: ItemRole): ItemRole {
+  return role.kind === "group_head" || role.kind === "thinking_head" || role.kind === "turn_head"
+    ? { kind: "hidden", agentId: role.agentId, containerKey: role.key }
+    : role;
+}
+
 function effectiveMaxSeq(entry: TimelineEntry): number {
   return Math.max(entry.seqEnd, entry.pendingSeqEnd ?? -1);
 }
@@ -847,8 +862,8 @@ export class AgentReplica {
     if (item.type === "reasoning") {
       const isRealSeq = seq < VIRTUAL_SEQ_BASE;
       const last = this.entries[this.entries.length - 1];
-      // 与宿主 appendThought 同规则：末条是同一轮的思考就并入，不看它是否已结束。
-      // 副本在思考中途才建立时，尾页里那条思考已标成结束，宿主仍会把后续 chunk 并进去。
+      // 与服务端时间线投影同规则：末条是同一轮的思考就并入，不看它是否已结束。
+      // 宿主在思考中途打开会话时会把同一段思考拆成两条，由 ReplicaManager.lookupSplitReasoning 认回。
       if (
         last &&
         last.item.type === "reasoning" &&
@@ -1008,6 +1023,8 @@ export class ReplicaManager {
   private fullRecomputePass = false;
   private consumedReasoningByKey = new Map<string, number>();
   private consumedAssistantByKey = new Map<string, number>();
+  /** 宿主拆开的思考：副本条目（agentId + seqStart）→ 宿主前半段的长度。 */
+  private readonly reasoningSplitAt = new Map<string, number>();
 
   constructor(client: PluginClientContext, scheduleRecompute: () => void) {
     this.client = client;
@@ -1073,6 +1090,7 @@ export class ReplicaManager {
     this.replicas.clear();
     this.consumedReasoningByKey.clear();
     this.consumedAssistantByKey.clear();
+    this.reasoningSplitAt.clear();
   }
 
   /** 仅通过 callId 精确匹配唯一副本；未命中或冲突时返回 null。 */
@@ -1107,6 +1125,7 @@ export class ReplicaManager {
       }
     }
 
+    if (matchesByAgent.length === 0) return this.lookupSplitReasoning(text);
     if (matchesByAgent.length !== 1) return null;
 
     const { agentId, candidates } = matchesByAgent[0]!;
@@ -1129,8 +1148,41 @@ export class ReplicaManager {
   }
 
   /**
+   * 宿主拆开的思考（完成态）：在思考中途打开会话时，宿主把已收到的部分作为一条已结束思考放进 tail，
+   * 之后的实时 chunk 进 head 另起一条，两条不会再合并（APP/types/stream.ts 的 applyStreamEvent 只对回复做 tail 续接）。
+   * 副本与服务端一样合并成一条，所以两半都对不上全文：
+   * - 前半：宿主文本是某条副本思考的严格前缀，沿用该条角色，并记下切分点；
+   * - 后半：宿主文本等于某条已记切分点的副本思考在切分点之后的部分，隐藏进同一容器。
+   * 候选必须唯一，否则交回原生。
+   */
+  private lookupSplitReasoning(text: string): ItemRole | null {
+    let matched: { agentId: string; entry: ReasoningRoleEntry; part: "head" | "rest" } | null = null;
+    for (const replica of this.replicas.values()) {
+      for (const bucket of replica.model.reasoningByFingerprint.values()) {
+        for (const entry of bucket) {
+          let part: "head" | "rest";
+          if (entry.text.length > text.length && entry.text.startsWith(text)) {
+            part = "head";
+          } else {
+            const splitAt = this.reasoningSplitAt.get(splitKey(replica.agentId, entry.key));
+            if (splitAt === undefined || entry.text.slice(splitAt) !== text) continue;
+            part = "rest";
+          }
+          if (matched) return null;
+          matched = { agentId: replica.agentId, entry, part };
+        }
+      }
+    }
+    if (!matched) return null;
+    if (matched.part === "rest") return continuationRole(matched.entry.role);
+    this.reasoningSplitAt.set(splitKey(matched.agentId, matched.entry.key), text.length);
+    return matched.entry.role;
+  }
+
+  /**
    * 流式思考（phase === "streaming"）按前缀兼容认归属：
    * 所有副本里 loading 的非空思考中，与 text 互为前缀的候选恰好一条时返回其角色，否则 null。
+   * 宿主拆开的思考（见 lookupSplitReasoning）用切分点之后的部分比较，命中时隐藏进同一容器。
    * 宿主文本与副本文本到达有先后，所以只比前缀；认错的后果仅限输出期间少显示或多显示一行“思考中”。
    */
   lookupStreamingReasoning(text: string): ItemRole | null {
@@ -1139,7 +1191,14 @@ export class ReplicaManager {
     let count = 0;
     for (const replica of this.replicas.values()) {
       for (const entry of replica.model.streamingReasonings) {
-        if (!entry.text.startsWith(text) && !text.startsWith(entry.text)) continue;
+        const splitAt = this.reasoningSplitAt.get(splitKey(replica.agentId, entry.key));
+        const rest = splitAt === undefined ? "" : entry.text.slice(splitAt);
+        if (rest.trim() && isPrefixCompatible(rest, text)) {
+          count += 1;
+          matched = continuationRole(entry.role);
+          continue;
+        }
+        if (!isPrefixCompatible(entry.text, text)) continue;
         count += 1;
         matched = entry.role;
       }
