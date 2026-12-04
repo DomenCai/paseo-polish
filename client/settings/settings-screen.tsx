@@ -10,14 +10,27 @@ import {
 import { useState } from "react";
 import { Text } from "react-native";
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { HEX_COLOR, preferences, type Preferences, type StyleOptions } from "../../shared/preferences";
+import {
+  HEX_COLOR,
+  preferences,
+  sidebarFields,
+  type Preferences,
+  type SidebarPreferences,
+  type StyleOptions,
+} from "../../shared/preferences";
+import { recentWindows, type RecentWindow } from "../../shared/sidebar/sections";
+import { statuses } from "../../shared/sidebar/tree";
 import { messages } from "../i18n";
 import { currentStyleOptions } from "../look/tokens";
+import { CategorySettings } from "../sidebar/category-settings";
+import type { DescriptorStore } from "../sidebar/descriptors";
 import { AccentSwatches } from "./accent-swatches";
 
 // 选项命名见 docs/design.md「设置项」：界面上不出现 T3 / Claude / Codex / Blue Topaz 这些产品名。
 
-export function SettingsScreen({ theme }: PluginSurfaceProps) {
+const RECENT_LIMITS = [3, 5, 8, 10, 15, 20];
+
+export function SettingsScreen({ theme, store }: PluginSurfaceProps & { store: DescriptorStore }) {
   const settings = useSettings(preferences);
   const { t } = useTranslation(messages);
   if (settings.status !== "ready") return null;
@@ -33,6 +46,9 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
     update(style === "custom" ? { style, customStyle: values.customStyle ?? currentStyleOptions(values) } : { style });
   const merged = values.mergeTools;
   const mergedOnlyHint = merged ? undefined : t("settings.mergedOnly");
+  const sidebar = values.sidebar;
+  const updateSidebar = (patch: Partial<SidebarPreferences>) => update({ sidebar: { ...sidebar, ...patch } });
+  const recentLimits = [...new Set([...RECENT_LIMITS, sidebar.recentLimit])].sort((a, b) => a - b);
 
   return (
     <>
@@ -188,6 +204,57 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
           </SettingsRow>
         </SettingsCard>
       </SettingsSection>
+
+      <SettingsSection title={t("sidebar.settings.title")} info={t("sidebar.settings.info")}>
+        <SettingsCard>
+          <SettingsSelect<RecentWindow>
+            label={t("sidebar.settings.recentWindow.label")}
+            hint={t("sidebar.settings.recentWindow.hint")}
+            value={sidebar.recentWindow}
+            options={recentWindows.map((window) => ({ label: t(`sidebar.settings.recentWindow.${window}`), value: window }))}
+            onValueChange={(recentWindow) => updateSidebar({ recentWindow })}
+          />
+          <SettingsSelect
+            label={t("sidebar.settings.recentLimit.label")}
+            hint={t("sidebar.settings.recentLimit.hint")}
+            disabled={sidebar.recentWindow === "off"}
+            value={String(sidebar.recentLimit)}
+            options={recentLimits.map((limit) => ({ label: String(limit), value: String(limit) }))}
+            onValueChange={(limit) => updateSidebar({ recentLimit: Number(limit) })}
+          />
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection title={t("sidebar.settings.fields.title")} info={t("sidebar.settings.fields.info")}>
+        <SettingsCard>
+          {sidebarFields.map((field) => (
+            <SettingsSwitch
+              key={field}
+              label={t(`sidebar.settings.fields.${field}`)}
+              hint={field === "branch" ? t("sidebar.settings.fields.branchHint") : undefined}
+              value={sidebar.fields[field]}
+              onValueChange={(on) => updateSidebar({ fields: { ...sidebar.fields, [field]: on } })}
+            />
+          ))}
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection title={t("sidebar.settings.statusIcons.title")} info={t("sidebar.settings.statusIcons.info")}>
+        <SettingsCard>
+          {statuses.map((status) => (
+            <SettingsSwitch
+              key={status}
+              label={t(`sidebar.status.${status}`)}
+              value={sidebar.statusIcons.includes(status)}
+              onValueChange={(on) =>
+                updateSidebar({ statusIcons: on ? [...sidebar.statusIcons, status] : sidebar.statusIcons.filter((entry) => entry !== status) })
+              }
+            />
+          ))}
+        </SettingsCard>
+      </SettingsSection>
+
+      <CategorySettings theme={theme} store={store} />
     </>
   );
 }

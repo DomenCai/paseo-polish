@@ -1,5 +1,7 @@
 import { defineSettings, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
+import { recentWindows } from "./sidebar/sections";
+import { statuses } from "./sidebar/tree";
 
 // 插件全部偏好的唯一来源。改字段需同步 docs/design.md「设置项」。
 
@@ -21,6 +23,33 @@ export const styleOptionsSchema = z.object({
 });
 
 export type StyleOptions = z.output<typeof styleOptionsSchema>;
+
+/** 侧边栏行上可开关的显示字段。 */
+export const sidebarFields = ["project", "host", "branch", "path", "time"] as const;
+export type SidebarField = (typeof sidebarFields)[number];
+
+/** 侧边栏三块共用的显示设置；分组方式、过滤和折叠状态按设备保存，见 shared/sidebar/settings.ts。 */
+export const sidebarPreferencesSchema = z.object({
+  /** 最近块的时间窗口。 */
+  recentWindow: z.enum(recentWindows).default("24h"),
+  /** 最近块默认显示的条数，超出时底部「显示全部（M）」。 */
+  recentLimit: z.number().int().min(1).max(20).default(5),
+  /** 行上显示的字段。树形里已由分组体现的机器、项目名另外自动省略。 */
+  fields: z
+    .object({
+      project: z.boolean().default(true),
+      host: z.boolean().default(true),
+      /** 分支名，含未提交标记 * 和 ↑↓。 */
+      branch: z.boolean().default(true),
+      path: z.boolean().default(false),
+      time: z.boolean().default(true),
+    })
+    .prefault({}),
+  /** 在行和折叠分组上显示状态图标的状态；空闲（done）默认不显示。 */
+  statusIcons: z.array(z.enum(statuses)).default(["needs_input", "attention", "failed", "running"]),
+});
+
+export type SidebarPreferences = z.output<typeof sidebarPreferencesSchema>;
 
 export const preferencesSchema = z.object({
   /** 排版风格：紧凑 / 舒展 / 笔记三套预设或自定义，与配色无关。 */
@@ -48,6 +77,8 @@ export const preferencesSchema = z.object({
   thinking: z.enum(["grouped", "separate"]).default("grouped"),
   /** 轮次折叠：keep = 保留全部回复段落；final = 一轮完成后只留最后回复。仅 mergeTools 生效。 */
   turnFold: z.enum(["keep", "final"]).default("keep"),
+  /** 侧边栏（插件侧边栏视图）的显示设置。 */
+  sidebar: sidebarPreferencesSchema.prefault({}),
 });
 
 export type Preferences = z.output<typeof preferencesSchema>;
@@ -60,6 +91,7 @@ export const preferences = defineSettings({
   version: 2,
   schema: preferencesSchema,
   // v1 的字段（skeleton、grouping、turnFold 的取值）全部改了名，旧值不迁移，回到默认。
+  // 新增带默认值的字段（如 sidebar）不升版本：v2 的旧值缺这些字段时由 schema 补默认，其余字段原样保留。
   migrate: () => ({}),
 });
 

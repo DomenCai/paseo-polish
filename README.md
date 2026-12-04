@@ -20,9 +20,9 @@ paseo plugin install git:https://github.com/DomenCai/paseo-polish.git
 ## 结构
 
 ```text
-index.client.tsx             注册接线（并行开发期间不改）
-index.server.ts              注册设置、提供 preferences.watch 订阅
-shared/preferences.ts        全部设置项的唯一来源
+index.client.tsx             注册接线：设置页、侧边栏视图、外观、分组
+index.server.ts              注册设置（preferences、侧边栏 library）、提供 preferences.watch 订阅
+shared/preferences.ts        host 偏好的唯一来源（含侧边栏的最近窗口、条数、显示字段、状态图标）
 shared/home.ts               home.directory RPC（daemon 的 home 目录，用于缩短路径）
 client/preferences-store.ts  组件外读取偏好：getPreferences / subscribePreferences
 client/settings/             设置页（已写好全部选项）
@@ -31,6 +31,9 @@ client/i18n.ts               界面文案（英文基准 + 中文），设置页
 client/look/colors.ts        颜色解析与工作行配色（正文色降透明度）
 client/appearance/           V1
 client/grouping/             V2
+shared/sidebar/              侧边栏数据层：项目归并、分类规则、过滤、三块划分（sections.ts）、树形；分类库与按设备的 view 设置
+client/sidebar/              侧边栏视图、行、自绘悬浮菜单（floating-menu.tsx），以及设置页里的分类与规则
+tests/sidebar/               侧边栏的 vitest 测试
 ```
 
 ## 并行开发
@@ -44,6 +47,7 @@ client/grouping/             V2
 ```bash
 npm install
 npm run typecheck
+npm test
 paseo plugin install "$PWD"
 paseo plugin reload polish
 paseo plugin logs polish

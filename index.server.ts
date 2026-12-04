@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { homeDirectoryRpc } from "./shared/home";
 import { preferences, preferencesWatch, type Preferences } from "./shared/preferences";
+import { library } from "./shared/sidebar/settings";
 
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(preferences);
@@ -15,6 +16,9 @@ export default function contribute(server: PluginServerContext) {
     signal.addEventListener("abort", stop, { once: true });
     void settings.read().then(send);
   });
+
+  // 侧边栏的分类、规则和手动分类，存在主机上、所有设备共用。
+  server.registerSettings(library);
 
   server.handle(homeDirectoryRpc, () => ({ home: homedir() }));
 

@@ -90,3 +90,59 @@ export function replyAccentColor(
   if (prefs.replyAccent === "custom") return prefs.customAccent;
   return REPLY_ACCENT_PRESETS[prefs.replyAccent][scheme];
 }
+
+function mix(color: string, target: number, amount: number): string {
+  const rgba = parseRgbChannels(color);
+  if (!rgba) return color;
+  const [r, g, b] = rgba.slice(0, 3).map((c) => Math.round((c + (target - c) * amount) * 255));
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+/**
+ * 插件侧边栏的配色。底色叠加用半透明黑 / 白，任何主题上都是同一个明暗台阶；
+ * 文字层级同工作行，用正文色降透明度而不是主题的次要文字色。
+ * 暗色的台阶比亮色略大：暗底上 4% 的白几乎看不出。
+ */
+export interface SidebarColors {
+  dark: boolean;
+  /** 行 hover、按钮 hover 的圆角底色。 */
+  hoverFill: string;
+  /** 当前打开的工作区所在行。 */
+  selectedFill: string;
+  /** 标题。 */
+  title: string;
+  /** 元信息、块标题、时间。 */
+  meta: string;
+  /** 分隔点、计数、折叠箭头等最弱一级。 */
+  faint: string;
+  menuSurface: string;
+  menuBorder: string;
+  menuShadow: string;
+  /** 菜单行 hover、打开二级时的底色。 */
+  menuHover: string;
+  menuDivider: string;
+}
+
+export function sidebarColors(theme: PluginTheme): SidebarColors {
+  const dark = isDarkColor(theme.colors.surface0) ?? true;
+  return {
+    dark,
+    hoverFill: dark ? "rgba(255, 255, 255, 0.055)" : "rgba(0, 0, 0, 0.04)",
+    selectedFill: dark ? "rgba(255, 255, 255, 0.1)" : "rgba(0, 0, 0, 0.075)",
+    title: withAlpha(theme.colors.foreground, dark ? 0.88 : 0.9),
+    meta: withAlpha(theme.colors.foreground, dark ? 0.5 : 0.55),
+    faint: withAlpha(theme.colors.foreground, dark ? 0.3 : 0.32),
+    menuSurface: theme.colors.surface1,
+    menuBorder: dark ? "rgba(255, 255, 255, 0.1)" : "rgba(0, 0, 0, 0.1)",
+    menuShadow: dark ? "rgba(0, 0, 0, 0.6)" : "rgba(0, 0, 0, 0.18)",
+    menuHover: dark ? "rgba(255, 255, 255, 0.07)" : "rgba(0, 0, 0, 0.05)",
+    menuDivider: dark ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.08)",
+  };
+}
+
+/** 首字母色块：同色系的浅底与文字。暗色把文字提亮、底更透，亮色把文字压深。 */
+export function tileColors(color: string, dark: boolean): { fill: string; text: string } {
+  return dark
+    ? { fill: withAlpha(color, 0.2), text: mix(color, 1, 0.3) }
+    : { fill: withAlpha(color, 0.14), text: mix(color, 0, 0.2) };
+}
