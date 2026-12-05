@@ -89,7 +89,8 @@ export function assemble(
         directory,
         hostLabel: hosts.get(hostId)?.label ?? hostId,
         status: workspace.status,
-        time: latestTime(workspace.activityAt, workspace.lastUserMessageAt, workspace.statusEnteredAt, workspace.createdAt),
+        // 新连接可能用首次观察时间填充 statusEnteredAt；状态变化不代表新的工作区活动。
+        time: latestTime(workspace.activityAt, workspace.lastUserMessageAt) || latestTime(workspace.createdAt),
         pinned: Boolean(workspace.pinnedAt),
         dirty: git?.isDirty ?? null,
         ahead: git?.aheadOfOrigin ?? git?.aheadBehind?.ahead ?? null,

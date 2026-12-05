@@ -4,6 +4,7 @@ import { normalizeRemote, parseRemote, projectKeyOf } from "../../shared/sidebar
 import { hostMatcher, pathMatcher, remoteMatcher } from "../../shared/sidebar/match";
 import { createClassifier } from "../../shared/sidebar/classify";
 import { assemble, type RawWorkspace } from "../../shared/sidebar/assemble";
+import { sidebarSections } from "../../shared/sidebar/sections";
 import { buildTree, flatten, groupsHolding, UNCATEGORIZED } from "../../shared/sidebar/tree";
 import { library, view } from "../../shared/sidebar/settings";
 import { item } from "./item";
@@ -136,14 +137,37 @@ describe("assemble", () => {
     expect(items.every((item) => item.categoryId === "work")).toBe(true);
     expect(items.find((item) => item.key === "h1:b")!.worktree).toBe(true);
   });
-  it("uses the latest of all activity timestamps", () => {
+  const today = (hour: number) => new Date(2026, 11, 5, hour).toISOString();
+  const createdAt = "2026-10-27T09:06:51.664Z";
+  function recentToday(...workspaces: RawWorkspace[]) {
     const { items } = assemble(
-      [{ hostId: "h1", workspace: raw("a", { activityAt: null, statusEnteredAt: "2026-12-02T00:00:00Z", createdAt: "2026-11-01T00:00:00Z" }) }],
-      hosts,
-      { categories: [], manual: {}, rules: [] },
+      workspaces.map(workspace => ({ hostId: "h1", workspace })), hosts, { categories: [], manual: {}, rules: [] },
     );
-    expect(items[0].time).toBe(Date.parse("2026-12-02T00:00:00Z"));
-    expect(items[0].categoryId).toBe(UNCATEGORIZED);
+    const { recent } = sidebarSections({
+      items, levels: [], hidden: { categories: [], hosts: [], projects: [] },
+      now: Date.parse(today(12)), recent: { window: "today", limit: 5 },
+    });
+    return { items, recent };
+  }
+  it("keeps an inactive workspace at its creation time across reconnects", () => {
+    for (const statusEnteredAt of [today(8), today(10)]) {
+      const { items, recent } = recentToday(raw("old", { createdAt, activityAt: null, lastUserMessageAt: null, statusEnteredAt }));
+      expect(items[0]).toMatchObject({ time: Date.parse(createdAt), status: "done", categoryId: UNCATEGORIZED });
+      expect(recent).toEqual([]);
+    }
+  });
+  it("sorts today's workspaces by the later of activity and user messages", () => {
+    const common = { createdAt, statusEnteredAt: today(11) };
+    const { recent } = recentToday(
+      raw("activity", { ...common, activityAt: today(9), lastUserMessageAt: today(8) }),
+      raw("message", { ...common, activityAt: today(7), lastUserMessageAt: today(10) }),
+      raw("message-only", { ...common, activityAt: null, lastUserMessageAt: today(6) }),
+      raw("activity-only", { ...common, activityAt: today(7), lastUserMessageAt: null }),
+    );
+    expect(recent.map(({ workspaceId, time }) => [workspaceId, time])).toEqual([
+      ["message", Date.parse(today(10))], ["activity", Date.parse(today(9))],
+      ["activity-only", Date.parse(today(7))], ["message-only", Date.parse(today(6))],
+    ]);
   });
 });
 
