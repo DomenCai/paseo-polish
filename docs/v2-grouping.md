@@ -8,7 +8,7 @@
 - 只读：`client/preferences-store.ts`。
 - `client/look/tokens.ts` 是 V1、V2 共用的形态 token 唯一来源（含工作行行高、`DETAIL_MAX_HEIGHT`），改动时同步两边文档。
 - 设置页只改 V2 相关选项的文案和提示。
-- 不改：`index.client.tsx`、`index.server.ts`、`shared/preferences.ts`。
+- `index.server.ts` 注册子代理时间线的只读 RPC；`server/subagent-timeline.ts` 负责读取宿主历史页。
 - 入口：`client/grouping/index.ts` 的 `installGrouping(client)`。
 - 只在 `mergeTools` 打开时注册 transformer 和 renderer；偏好切走时全部移除。
 
@@ -23,6 +23,7 @@
 2. **移除无痕**：
    - `APP/plugins/timeline/projection.ts:126` 用 `items.flatMap(...)` 收集结果；返回 `{ items: [] }` 的源条目会直接从 `historyRows` / `head` 中剔除，后续 `layoutStream` 与 `getGapBetweenStreamItems` 完全看不到它，确认 **不占位、无间距**（视觉待界面确认）。
 3. **副本对齐与严格归属判定**：
+   - 普通 Agent 的副本读 `agents.ref(id).timeline`。Paseo 0.19.1 的 provider 子代理详情传给 renderer 的是 `provider:<编码后的父 ID>:<编码后的子 ID>`，它只标识面板，不是普通 Agent ID。Polish 通过本机 daemon 的 `fetchProviderSubagentTimeline(parentAgentId, subagentId)` 读取该子代理的历史页，在客户端按同一对 ID 接收 `agent.provider_subagents.update`。展开和分组仍用完整面板 ID 隔离；工作区路径取自父 Agent。宿主没有子代理查询能力时，保留可见条目。
    - 关键约束：`transform({ item, phase })` **不传 `agentId`**，只有 renderer 的 props 带 `agentId`。
    - **硬性不变量**：只有明确确认归属、内容一致、且所属容器头已在本代 transformer 中成功显示时才允许返回 `{ items: [] }`；否则保留原生行。
      - `tool_call`：仅在 `callId` 精确命中唯一副本时介入（未建副本时输出降级插件行用于拿 `agentId` 初始化副本）；命中 `hidden` 时仅当其容器头已在本代显示才返回 `[]`，否则返回 `undefined` 保留原生。

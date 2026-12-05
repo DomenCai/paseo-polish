@@ -3,6 +3,8 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { homeDirectoryRpc } from "./shared/home";
 import { preferences, preferencesWatch, type Preferences } from "./shared/preferences";
 import { library } from "./shared/sidebar/settings";
+import { childTimelinePage } from "./shared/subagent-timeline";
+import { readChildPage } from "./server/subagent-timeline";
 
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(preferences);
@@ -21,6 +23,8 @@ export default function contribute(server: PluginServerContext) {
   server.registerSettings(library);
 
   server.handle(homeDirectoryRpc, () => ({ home: homedir() }));
+  server.handle(childTimelinePage, (input, { paseo }) =>
+    readChildPage(input, paseo.agents.ref(input.parentAgentId).address.serverId));
 
   return () => {};
 }

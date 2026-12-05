@@ -9,6 +9,7 @@ import {
 } from "./expansion";
 import { compileGroupingModel, EMPTY_COMPILED_MODEL, isAgentMessagePrompt } from "./model";
 import { textFingerprint } from "./summary";
+import { groupingTimeline, type GroupingTimeline, type TimelineEvent, type TimelinePage } from "./timeline";
 import type {
   AssistantRoleRecord,
   CompiledGroupingModel,
@@ -23,11 +24,6 @@ import type {
   TimelineEntry,
 } from "./types";
 
-// 时间线类型从插件 SDK 推导：Paseo 构建插件时不为 @getpaseo/client 免安装，从 Git 安装会找不到它的类型。
-type PaseoAgentTimelineHandle = ReturnType<PluginClientContext["paseo"]["agents"]["ref"]>["timeline"];
-type PaseoAgentTimelineSubscription = ReturnType<PaseoAgentTimelineHandle["subscribe"]>;
-type PaseoAgentTimelineEvent = Parameters<Parameters<PaseoAgentTimelineHandle["subscribe"]>[0]>[0];
-type TimelinePage = Awaited<ReturnType<PaseoAgentTimelineHandle["refetch"]>>;
 type TimelineCursor = NonNullable<TimelinePage["startCursor"]>;
 
 const INITIAL_TAIL_LIMIT = 150;
@@ -251,7 +247,7 @@ function mergeTextEntryWithLocal(
 
 export class AgentReplica {
   readonly agentId: string;
-  private readonly timeline: PaseoAgentTimelineHandle;
+  private readonly timeline: GroupingTimeline;
   private readonly onStructureChange: () => void;
   private readonly onDispose: () => void;
 
@@ -279,7 +275,7 @@ export class AgentReplica {
 
   private refCount = 0;
   private releaseTimer: ReturnType<typeof setTimeout> | null = null;
-  private subscription: PaseoAgentTimelineSubscription | null = null;
+  private subscription: ReturnType<GroupingTimeline["subscribe"]> | null = null;
 
   /** 按 (kind, rowKey) 的细粒度订阅，仅当该行对象或分页元数据变化时才通知对应组件。 */
   private rowListeners = new Map<string, Set<() => void>>();
@@ -295,7 +291,7 @@ export class AgentReplica {
 
   constructor(
     agentId: string,
-    timeline: PaseoAgentTimelineHandle,
+    timeline: GroupingTimeline,
     onStructureChange: () => void,
     onDispose: () => void,
   ) {
@@ -480,6 +476,7 @@ export class AgentReplica {
       .then((page) => {
         if (this.disposed || expectedGen !== this.epochGeneration) return;
         this.loadingOlder = false;
+        if (!page) return;
         if (page.error) {
           console.warn("[polish-v2] timeline older page failed", {
             agentId: this.agentId,
@@ -576,6 +573,12 @@ export class AgentReplica {
         wholeTurns: true,
       });
       if (this.disposed || reqId !== this.tailRequestId || expectedGen !== this.epochGeneration) {
+        return;
+      }
+      if (!page) {
+        // 旧宿主没有子代理历史接口，保留可见行，不再重试同一接口。
+        this.ready = true;
+        this.recompile();
         return;
       }
       if (page.error) {
@@ -741,7 +744,7 @@ export class AgentReplica {
     this.recompile();
   }
 
-  private handleEvent(event: PaseoAgentTimelineEvent): void {
+  private handleEvent(event: TimelineEvent): void {
     if (this.disposed) return;
     const inner = event.event;
 
@@ -1050,7 +1053,7 @@ export class ReplicaManager {
     if (!replica) {
       replica = new AgentReplica(
         agentId,
-        this.client.paseo.agents.ref(agentId).timeline,
+        groupingTimeline(this.client, agentId),
         () => {
           if (!this.disposed) this.scheduleRecompute();
         },

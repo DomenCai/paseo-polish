@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { useAgent, usePaseo, useRpc, useWorkspace } from "@getpaseo/plugin/client";
 import { homeDirectoryRpc } from "../../shared/home";
+import { providerSubagentIds } from "../../shared/subagent-timeline";
 
 /**
  * 工作行与调用详情里的路径显示（对照 better-paseo）：
@@ -106,7 +107,7 @@ function useHomeDirectory(enabled: boolean): string | undefined {
 
 /** 某个 agent 的路径显示规则；关闭时原样显示。 */
 export function usePathDisplay(agentId: string, enabled: boolean): PathDisplay {
-  const workspaceId = useAgent(agentId, (agent) => agent.workspaceId) ?? "";
+  const workspaceId = useAgent(providerSubagentIds(agentId)?.parentAgentId ?? agentId, (agent) => agent.workspaceId) ?? "";
   const directory = useWorkspace(workspaceId, (workspace) => workspace.directory) ?? undefined;
   const home = useHomeDirectory(enabled);
   return useMemo(() => {
