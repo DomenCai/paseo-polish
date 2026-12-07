@@ -137,6 +137,32 @@ describe("assemble", () => {
     expect(items.every((item) => item.categoryId === "work")).toBe(true);
     expect(items.find((item) => item.key === "h1:b")!.worktree).toBe(true);
   });
+  const emptyLibrary = { categories: [], manual: {}, rules: [] };
+  const missingRemote = raw("old-worktree", {
+    workspaceKind: "worktree", projectRootPath: "/wt/old", gitRuntime: null,
+    project: { checkout: { mainRepoRoot: "/src/HiHobby" } },
+  });
+  const checkout = raw("dev", { projectRootPath: "/src/HiHobby" });
+  it("joins a remote-less worktree to the unique remote for its host and main root, regardless of list order", () => {
+    for (const order of [[missingRemote, checkout], [checkout, missingRemote]]) {
+      const { items, projects } = assemble(order.map(workspace => ({ hostId: "h1", workspace })), hosts, emptyLibrary);
+      expect([...projects.values()]).toMatchObject([{ name: "HiHobby", facts: { remote: "github.com/acme/api" } }]);
+      expect(items.map(item => item.projectKey)).toEqual(Array(2).fill("git:github.com/acme/api"));
+    }
+  });
+  it("does not infer a remote from another host, a same-named directory, or a root with conflicting remotes", () => {
+    const local = { hostId: "h1", workspace: missingRemote };
+    const candidates = [
+      [{ hostId: "h2", workspace: checkout }],
+      [{ hostId: "h1", workspace: { ...checkout, projectRootPath: "/elsewhere/HiHobby" } }],
+      [checkout, raw("fork", { projectRootPath: "/src/HiHobby", gitRuntime: { remoteUrl: "git@github.com:fork/api" } }), { ...checkout, id: "dev2" }]
+        .map(workspace => ({ hostId: "h1", workspace })),
+    ];
+    for (const others of candidates) {
+      const { items } = assemble([local, ...others], hosts, emptyLibrary);
+      expect(items[0].projectKey).toBe("local:h1:/src/HiHobby");
+    }
+  });
   const today = (hour: number) => new Date(2026, 11, 5, hour).toISOString();
   it("keeps the main repository directory name when activity moves between worktrees", () => {
     const group = (name: string, hour: number) => ({

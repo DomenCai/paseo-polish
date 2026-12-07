@@ -61,7 +61,8 @@ export function assemble(
   // `${hostId}:${workspaceId}` of workspaces to leave out, such as remote-hand placeholders found by agent metadata.
   hidden: ReadonlySet<string> = new Set(),
 ): Assembly {
-  const drafts: { item: Omit<Item, "categoryId" | "projectName">; paths: string[]; repoName?: string; displayName: string; remote: string | null }[] = [];
+  const drafts: { item: Omit<Item, "categoryId" | "projectName">; paths: string[]; repoName?: string; displayName: string; rootKey: string | null }[] = [];
+  const remoteByRoot = new Map<string, string | null>();
   for (const { hostId, workspace } of workspaces) {
     const key = `${hostId}:${workspace.id}`;
     const directory = workspace.workspaceDirectory ?? workspace.projectRootPath;
@@ -78,6 +79,12 @@ export function assemble(
       mainRepoRoot: checkout?.mainRepoRoot,
       projectRootPath: workspace.projectRootPath,
     });
+    const rootKey = workspace.projectKind === "git" && repoRoot ? JSON.stringify([hostId, repoRoot]) : null;
+    if (rootKey && projectKey.startsWith("git:")) {
+      const known = remoteByRoot.get(rootKey);
+      // null marks conflicting remotes: later rows must not make this root unique again.
+      remoteByRoot.set(rootKey, known === undefined || known === projectKey ? projectKey : null);
+    }
     drafts.push({
       item: {
         key,
@@ -101,12 +108,13 @@ export function assemble(
       paths: [workspace.projectRootPath, checkout?.mainRepoRoot].filter((path): path is string => Boolean(path)),
       repoName: repoRoot?.split(/[/\\]+/).filter(Boolean).at(-1),
       displayName: workspace.projectDisplayName,
-      remote: projectKey.startsWith("git:") ? projectKey.slice(4) : null,
+      rootKey: remoteUrl?.trim() ? null : rootKey,
     });
   }
 
   const grouped = new Map<string, typeof drafts>();
   for (const draft of drafts) {
+    if (draft.rootKey) draft.item.projectKey = remoteByRoot.get(draft.rootKey) ?? draft.item.projectKey;
     const list = grouped.get(draft.item.projectKey);
     if (list) list.push(draft);
     else grouped.set(draft.item.projectKey, [draft]);
@@ -121,7 +129,7 @@ export function assemble(
     const hostIds = [...new Set(list.map((draft) => draft.item.hostId))];
     const facts: ProjectFacts = {
       key,
-      remote: list[0].remote,
+      remote: key.startsWith("git:") ? key.slice(4) : null,
       paths: [...new Set(list.flatMap((draft) => draft.paths))],
       hosts: hostIds.map((id) => ({ id, label: hosts.get(id)?.label ?? id })),
     };
