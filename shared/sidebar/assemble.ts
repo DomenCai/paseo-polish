@@ -61,13 +61,14 @@ export function assemble(
   // `${hostId}:${workspaceId}` of workspaces to leave out, such as remote-hand placeholders found by agent metadata.
   hidden: ReadonlySet<string> = new Set(),
 ): Assembly {
-  const drafts: { item: Omit<Item, "categoryId" | "projectName">; paths: string[]; displayName: string; remote: string | null }[] = [];
+  const drafts: { item: Omit<Item, "categoryId" | "projectName">; paths: string[]; repoName?: string; displayName: string; remote: string | null }[] = [];
   for (const { hostId, workspace } of workspaces) {
     const key = `${hostId}:${workspace.id}`;
     const directory = workspace.workspaceDirectory ?? workspace.projectRootPath;
     if (workspace.background || workspace.archivingAt || hidden.has(key) || isRemoteHandPlaceholderPath(directory)) continue;
     const git = workspace.gitRuntime;
     const checkout = workspace.project?.checkout;
+    const repoRoot = checkout?.mainRepoRoot || (workspace.projectKind === "git" && workspace.workspaceKind !== "worktree" ? workspace.projectRootPath : null);
     const remoteUrl = git?.remoteUrl ?? checkout?.remoteUrl ?? null;
     const projectKey = projectKeyOf({
       hostId,
@@ -98,6 +99,7 @@ export function assemble(
         worktree: workspace.workspaceKind === "worktree",
       },
       paths: [workspace.projectRootPath, checkout?.mainRepoRoot].filter((path): path is string => Boolean(path)),
+      repoName: repoRoot?.split(/[/\\]+/).filter(Boolean).at(-1),
       displayName: workspace.projectDisplayName,
       remote: projectKey.startsWith("git:") ? projectKey.slice(4) : null,
     });
@@ -113,15 +115,18 @@ export function assemble(
   const classify = createClassifier(library);
   const projects = new Map<string, ProjectInfo>();
   for (const [key, list] of grouped) {
-    const newest = list.reduce((best, draft) => (draft.item.time > best.item.time ? draft : best), list[0]);
+    // 同一远端在不同机器上可能用了不同目录名；按名称固定选一个，与活动时间无关。
+    const name = list.flatMap((draft) => draft.repoName ? [draft.repoName] : []).sort()[0]
+      ?? list.map((draft) => draft.displayName).sort()[0];
     const hostIds = [...new Set(list.map((draft) => draft.item.hostId))];
     const facts: ProjectFacts = {
       key,
-      remote: newest.remote,
+      remote: list[0].remote,
       paths: [...new Set(list.flatMap((draft) => draft.paths))],
       hosts: hostIds.map((id) => ({ id, label: hosts.get(id)?.label ?? id })),
     };
-    projects.set(key, { key, name: newest.displayName, facts, classification: classify(facts), time: newest.item.time });
+    const time = list.reduce((latest, draft) => Math.max(latest, draft.item.time), 0);
+    projects.set(key, { key, name, facts, classification: classify(facts), time });
   }
 
   const items: Item[] = drafts.map(({ item }) => {

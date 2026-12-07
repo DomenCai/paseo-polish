@@ -132,12 +132,26 @@ describe("assemble", () => {
     expect(items.map((item) => item.key).sort()).toEqual(["h1:a", "h1:b", "h2:c"]);
     expect(projects.size).toBe(1);
     const project = projects.get("git:github.com/acme/api")!;
-    expect(project.name).toBe("api-linux");
+    expect(project.name).toBe("api");
     expect(project.facts.hosts.map((host) => host.id).sort()).toEqual(["h1", "h2"]);
     expect(items.every((item) => item.categoryId === "work")).toBe(true);
     expect(items.find((item) => item.key === "h1:b")!.worktree).toBe(true);
   });
   const today = (hour: number) => new Date(2026, 11, 5, hour).toISOString();
+  it("keeps the main repository directory name when activity moves between worktrees", () => {
+    const group = (name: string, hour: number) => ({
+      hostId: "h1",
+      workspace: raw(name, {
+        workspaceKind: "worktree", projectRootPath: `/src/HiHobby-wt/${name}`, projectDisplayName: name,
+        project: { checkout: { mainRepoRoot: "/src/HiHobby" } }, activityAt: today(hour),
+      }),
+    });
+    for (const [a, b] of [[8, 9], [10, 9]]) {
+      const { projects, items } = assemble([group("main-shell", a), group("settings", b)], hosts, { categories: [], manual: {}, rules: [] });
+      expect([...projects.values()]).toMatchObject([{ name: "HiHobby", time: Date.parse(today(Math.max(a, b))) }]);
+      expect(items.map(item => item.projectName)).toEqual(["HiHobby", "HiHobby"]);
+    }
+  });
   const createdAt = "2026-10-27T09:06:51.664Z";
   function recentToday(...workspaces: RawWorkspace[]) {
     const { items } = assemble(
