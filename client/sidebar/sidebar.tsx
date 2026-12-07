@@ -234,6 +234,8 @@ export function Sidebar({
     const nodes = [...sections.tree];
     for (const host of atlas.hosts) {
       if (host.online || hidden.hosts.includes(host.id)) continue;
+      // 刚断线时工作区分组可能还在，等它消失后再补占位行。
+      if (nodes.some((node) => node.kind === "group" && node.value === host.id)) continue;
       nodes.push({ kind: "group", level: "host", value: host.id, id: `/host:${host.id}`, scope: { host: host.id }, depth: 0, time: 0, count: 0, status: null, children: [] });
     }
     return nodes;
