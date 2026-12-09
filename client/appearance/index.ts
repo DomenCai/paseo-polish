@@ -8,7 +8,7 @@ import { registerThemes } from "./themes";
  */
 export function installAppearance(client: PluginClientContext): () => void {
   const removeThemes = registerThemes(client);
-  const cssLayer = createCssLayer();
+  const cssLayer = createCssLayer(client.i18n);
 
   const applyPreferences = (prefs = getPreferences()) => {
     cssLayer.sync(prefs);

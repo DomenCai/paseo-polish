@@ -242,14 +242,13 @@ function MemberToolRow({
       {!compact && expanded ? (
         <View style={styles.memberDetailInline}>
           <ToolDetailView
-              call={call}
-              theme={theme}
-              tokens={tokens}
-              colors={colors}
-              unbounded={isRunning}
-              wrapLines={tokens.wrapLines}
-              paths={paths}
-            />
+            call={call}
+            theme={theme}
+            tokens={tokens}
+            colors={colors}
+            unbounded={isRunning}
+            paths={paths}
+          />
         </View>
       ) : null}
 
@@ -261,8 +260,7 @@ function MemberToolRow({
               theme={theme}
               tokens={tokens}
               colors={colors}
-              unbounded
-              wrapLines={tokens.wrapLines}
+              inModal
               paths={paths}
             />
           </Modal.Content>
@@ -630,7 +628,7 @@ function FoldedTurnBlock({
               );
             }
             return (
-              <View key={part.key} style={styles.intermediateReply}>
+              <View key={part.key} style={styles.intermediateReply} testID="polish-intermediate-reply">
                 <ScrollBox unbounded={compact}>
                   <Markdown>{part.text}</Markdown>
                 </ScrollBox>

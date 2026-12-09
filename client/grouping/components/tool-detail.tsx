@@ -1,12 +1,12 @@
-import React, { useMemo, useState, type RefObject } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View, type TextStyle } from "react-native";
+import React, { useMemo, useState, type ReactNode, type RefObject } from "react";
+import { Dimensions, Platform, Pressable, ScrollView, StyleSheet, Text, View, type TextStyle } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon, Markdown, copyText } from "@getpaseo/plugin/client/ui";
 import type { ToolCallDetail, ToolCallTimelineItem } from "@getpaseo/protocol/agent-types";
 import type { WorkRowColors } from "../../look/colors";
-import type { StyleTokens } from "../../look/tokens";
 import { messages, type Translate } from "../../i18n";
+import { COMPACT_WIDTH, isPaseoDesktop } from "../../platform";
 import type { PathDisplay } from "../paths";
 import { formatErrorText } from "../summary";
 import { ScrollBox } from "./scroll-box";
@@ -14,12 +14,12 @@ import { ScrollBox } from "./scroll-box";
 interface ToolDetailViewProps {
   call: ToolCallTimelineItem;
   theme: PluginTheme;
-  tokens: StyleTokens;
+  tokens: { controlRadius: number; wrapLines: boolean };
   colors: WorkRowColors;
-  /** 输出区不限高：运行中的调用随输出长高；手机弹窗由弹窗自己滚动。 */
-  unbounded: boolean;
-  /** 输出长行自动换行；false 时不换行、横向滚动。 */
-  wrapLines: boolean;
+  /** 内联时，运行中的调用随输出长高。 */
+  unbounded?: boolean;
+  /** 手机弹框负责竖向滚动，详情内部不用竖向滚动容器。 */
+  inModal?: boolean;
   paths: PathDisplay;
 }
 
@@ -34,6 +34,16 @@ const MAX_DIFF_LINES = 400;
 /** 命令框最多这么高，超长的命令（heredoc 等）在框内滚动，不把输出挤出视野。 */
 const HEAD_MAX_HEIGHT = 160;
 
+function defaultsToWrap(inModal: boolean): boolean {
+  if (Platform.OS === "ios") return !Platform.isPad;
+  if (Platform.OS === "android") {
+    const { width, height } = Dimensions.get("screen");
+    // 短边不随旋转变化；手机横过来仍沿用手机默认值。
+    return Math.min(width, height) < COMPACT_WIDTH;
+  }
+  return inModal && !isPaseoDesktop();
+}
+
 /** 网页端 Text 默认 pre-wrap，不换行要显式改成 pre（同 Paseo tool-call-details 的 scrollText）；原生在横向 ScrollView 里本来就不换行。 */
 const NO_WRAP_TEXT = Platform.OS === "web" ? ({ whiteSpace: "pre", overflowWrap: "normal" } as unknown as TextStyle) : null;
 
@@ -41,7 +51,7 @@ const NO_WRAP_TEXT = Platform.OS === "web" ? ({ whiteSpace: "pre", overflowWrap:
 function LongLines({ wrap, children }: { wrap: boolean; children: React.ReactNode }) {
   if (wrap) return <>{children}</>;
   return (
-    <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator>
+    <ScrollView horizontal directionalLockEnabled nestedScrollEnabled showsHorizontalScrollIndicator>
       {children}
     </ScrollView>
   );
@@ -280,12 +290,21 @@ function HeadBox({
   theme,
   colors,
   radius,
+  inModal,
+  wrapButton,
 }: {
   head: DetailHead;
   theme: PluginTheme;
   colors: WorkRowColors;
   radius: number;
+  inModal: boolean;
+  wrapButton: ReactNode;
 }) {
+  const command = (
+    <Text selectable style={[styles.mono, { color: theme.colors.foreground, fontFamily: MONO_FONT }]}>
+      {head.text}
+    </Text>
+  );
   return (
     <View
       style={[
@@ -293,11 +312,14 @@ function HeadBox({
         { borderColor: theme.colors.border, backgroundColor: colors.hoverFill, borderRadius: radius },
       ]}
     >
-      <ScrollView style={styles.headScroll} nestedScrollEnabled>
-        <Text selectable style={[styles.mono, { color: theme.colors.foreground, fontFamily: MONO_FONT }]}>
-          {head.text}
-        </Text>
-      </ScrollView>
+      {inModal ? (
+        <View style={styles.headText}>{command}</View>
+      ) : (
+        <ScrollView style={[styles.headText, styles.headScroll]} nestedScrollEnabled>
+          {command}
+        </ScrollView>
+      )}
+      {wrapButton}
       <CopyButton value={head.copy} theme={theme} />
     </View>
   );
@@ -358,29 +380,51 @@ function BodySectionView({ section, theme, wrap }: { section: BodySection; theme
  * 第三层工具调用详情，桌面就地展开和手机弹窗共用。
  * 命令（路径、查询）固定在顶部的细框里，带很弱的底色；输出在下面，无框无底色，超出限高时只有输出区滚动。
  */
-export function ToolDetailView({ call, theme, tokens, colors, unbounded, wrapLines, paths }: ToolDetailViewProps) {
+export function ToolDetailView({ call, theme, tokens, colors, unbounded, inModal = false, paths }: ToolDetailViewProps) {
   const { t } = useTranslation(messages);
   const { head, body } = useMemo(() => splitDetail(call, paths), [call, paths]);
+  const [wrapOverride, setWrapOverride] = useState<boolean>();
+  const wrap = wrapOverride ?? (defaultsToWrap(inModal) || tokens.wrapLines);
   const errorText = call.status === "failed" ? formatErrorText(call.error) : "";
   const radius = Math.max(6, tokens.controlRadius - 2);
-  const hasBody = errorText !== "" || body.length > 0;
+  const controlsWrap = errorText !== "" || body.some((section) => section.kind !== "markdown");
+  const wrapButton = controlsWrap ? (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={t(wrap ? "detail.disableWrap" : "detail.enableWrap")}
+      accessibilityState={{ selected: wrap }}
+      onPress={() => setWrapOverride(!wrap)}
+      style={[styles.wrapButton, { borderColor: wrap ? theme.colors.border : "transparent" }]}
+    >
+      <Text style={[styles.sectionLabel, { color: wrap ? colors.textActive : colors.text }]}>
+        {t("detail.wrap")}
+      </Text>
+    </Pressable>
+  ) : null;
+  const output = errorText !== "" || body.length > 0 ? (
+    <View style={styles.body}>
+      {errorText ? (
+        <LongLines wrap={wrap}>
+          <Text selectable style={[styles.mono, { color: theme.colors.statusDanger, fontFamily: MONO_FONT }, wrap ? null : NO_WRAP_TEXT]}>
+            {errorText}
+          </Text>
+        </LongLines>
+      ) : null}
+      {body.map((section, index) => (
+        <BodySectionView key={index} section={section} theme={theme} wrap={wrap} />
+      ))}
+    </View>
+  ) : null;
 
   return (
     <View style={styles.container}>
-      {head ? <HeadBox head={head} theme={theme} colors={colors} radius={radius} /> : null}
-      {hasBody ? (
-        <ScrollBox unbounded={unbounded}>
-          <View style={styles.body}>
-            {errorText ? (
-              <Text selectable style={[styles.mono, { color: theme.colors.statusDanger, fontFamily: MONO_FONT }]}>
-                {errorText}
-              </Text>
-            ) : null}
-            {body.map((section, index) => (
-              <BodySectionView key={index} section={section} theme={theme} wrap={wrapLines} />
-            ))}
-          </View>
-        </ScrollBox>
+      {head ? (
+        <HeadBox head={head} theme={theme} colors={colors} radius={radius} inModal={inModal} wrapButton={wrapButton} />
+      ) : wrapButton ? (
+        <View style={styles.outputHeader}>{wrapButton}</View>
+      ) : null}
+      {output ? (
+        inModal ? output : <ScrollBox unbounded={unbounded}>{output}</ScrollBox>
       ) : call.status === "running" ? (
         <Text style={[styles.sectionLabel, { color: theme.colors.foregroundMuted }]}>{t("detail.running")}</Text>
       ) : null}
@@ -402,10 +446,24 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 7,
   },
-  headScroll: {
+  headText: {
     flex: 1,
     minWidth: 0,
+  },
+  headScroll: {
     maxHeight: HEAD_MAX_HEIGHT,
+  },
+  outputHeader: {
+    alignItems: "flex-end",
+    paddingHorizontal: 10,
+  },
+  wrapButton: {
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 4,
+    minHeight: 24,
+    paddingHorizontal: 6,
   },
   hiddenLink: {
     display: "none",

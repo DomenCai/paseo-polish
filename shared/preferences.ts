@@ -65,7 +65,7 @@ export const preferencesSchema = z.object({
   customAccent: z.string().regex(HEX_COLOR).default("#7aa2f7"),
   /** 桌面/网页 CSS 修饰层的总开关；iOS/Android 上本来就不生效。 */
   cssLayer: z.boolean().default(true),
-  /** 代码块与工具输出是否自动换行；false = 不换行、横向滚动。代码块部分由 CSS 层实现，工具输出部分只在插件分组下生效。 */
+  /** 桌面和宽屏平板的默认换行方式；手机工具输出默认换行，当前内容可单独切换。 */
   wrapLines: z.boolean().default(false),
   /** 合并工具调用：true = 插件分组引擎（实验性）；false = Paseo 原生分组。 */
   mergeTools: z.boolean().default(false),

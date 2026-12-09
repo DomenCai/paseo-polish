@@ -85,6 +85,9 @@ const en = {
     moreLines_other: "… {{count}} more lines",
     charsOmitted: "… ({{count}} chars omitted)",
     openFile: "Open file",
+    wrap: "Wrap",
+    enableWrap: "Enable line wrapping",
+    disableWrap: "Disable line wrapping",
   },
   duration: {
     seconds: "{{seconds}}s",
@@ -149,7 +152,7 @@ const en = {
     },
     wrapLines: {
       label: "Wrap long lines",
-      hint: "Code blocks in replies and tool output in merged groups. When off, long lines don't wrap and scroll sideways. Code blocks follow this only on desktop and web, through the desktop style layer",
+      hint: "Default on desktop and wide tablets. Tool output on phones wraps automatically. Use Wrap to change an individual tool output or code block. Reply code blocks require the desktop style layer",
     },
     cssLayer: {
       label: "Desktop style layer",
@@ -461,6 +464,9 @@ const zhCN = {
     moreLines_other: "… 还有 {{count}} 行",
     charsOmitted: "…（省略了 {{count}} 个字符）",
     openFile: "打开文件",
+    wrap: "换行",
+    enableWrap: "开启长行换行",
+    disableWrap: "关闭长行换行",
   },
   duration: {
     seconds: "{{seconds}} 秒",
@@ -525,7 +531,7 @@ const zhCN = {
     },
     wrapLines: {
       label: "长行自动换行",
-      hint: "回复里的代码块和合并后的工具输出。关闭时长行不换行，横向滚动。代码块只在桌面和网页上、经由桌面样式层生效",
+      hint: "设置桌面和宽屏平板的默认行为。手机工具输出自动换行，可用「换行」单独切换。回复代码块需要启用桌面样式层",
     },
     cssLayer: {
       label: "桌面样式层",

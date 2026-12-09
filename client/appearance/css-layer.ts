@@ -1,6 +1,16 @@
+import type { PluginI18n } from "@getpaseo/plugin/client";
 import type { Preferences } from "../../shared/preferences";
 import { isDarkColor, replyAccentColor } from "../look/colors";
 import { currentStyleOptions, styleTokens, type StyleTokens } from "../look/tokens";
+import { isPaseoDesktop } from "../platform";
+import {
+  COMPACT_QUERY,
+  REPLY_CODE_BLOCK,
+  REPLY_CODE_TEXT,
+  REPLY_WRAP_BUTTON,
+  REPLY_WRAP_OVERRIDE,
+  watchReplyCodeWrap,
+} from "./reply-code-wrap";
 
 const STYLE_ID = "polish-css";
 const SCHEME_ATTR = "data-polish-scheme";
@@ -309,14 +319,53 @@ ${t.notesMarkdown ? notesMarkdown(t) : hairlineTables}
   box-decoration-break: clone !important;
 }
 
-${wrapLines ? "" : `/* 4a. 代码块不换行、横向滚动（设置「长行自动换行」关闭时）。滚动放在里层文字上，
-   复制按钮挂在外层容器、不随内容滚走。用户明确要的行为，是装饰属性红线之外的例外。 */
-[data-testid="assistant-message"] [data-paseo-markdown-tag="pre"] > [data-paseo-markdown-tag="code"] {
-  white-space: pre !important;
-  overflow-wrap: normal !important;
+/* 4a. 代码块可以单独覆盖默认换行规则，按钮和原生复制控件留在滚动区之外。 */
+${REPLY_CODE_BLOCK} {
+  --polish-code-white-space: ${wrapLines ? "pre-wrap" : "pre"};
+  --polish-code-word-wrap: ${wrapLines ? "anywhere" : "normal"};
+}
+${isPaseoDesktop() ? "" : `@media ${COMPACT_QUERY} {
+  ${REPLY_CODE_BLOCK} {
+    --polish-code-white-space: pre-wrap;
+    --polish-code-word-wrap: anywhere;
+  }
+}`}
+${REPLY_CODE_BLOCK}[${REPLY_WRAP_OVERRIDE}="on"] {
+  --polish-code-white-space: pre-wrap;
+  --polish-code-word-wrap: anywhere;
+}
+${REPLY_CODE_BLOCK}[${REPLY_WRAP_OVERRIDE}="off"] {
+  --polish-code-white-space: pre;
+  --polish-code-word-wrap: normal;
+}
+${REPLY_CODE_BLOCK} > ${REPLY_CODE_TEXT} {
+  white-space: var(--polish-code-white-space) !important;
+  overflow-wrap: var(--polish-code-word-wrap) !important;
   overflow-x: auto !important;
 }
-`}
+${REPLY_CODE_BLOCK} > [${REPLY_WRAP_BUTTON}] {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 34px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 3px 6px;
+  background: var(--polish-code-block-bg);
+  color: var(--colors-foreground);
+  opacity: .72;
+  cursor: pointer;
+  font-size: 11px;
+}
+${REPLY_CODE_BLOCK} > [${REPLY_WRAP_BUTTON}]:is(:hover, :focus-visible, [aria-pressed="true"]) {
+  border-color: var(--polish-code-border);
+  opacity: 1;
+}
+@media ${COMPACT_QUERY} {
+  ${REPLY_CODE_BLOCK} > [${REPLY_WRAP_BUTTON}] {
+    inset-inline-end: 44px;
+    min-height: 32px;
+  }
+}
 /* 4b. 链接用回复强调色。文件链接和命令链接（/prompts: 这类）一屏常有很多个，文字比网页链接弱一档（强调色混入正文色），
    悬停时恢复完整强调色；带 :// 或 mailto:、tel: 的网页链接保持完整强调色。
    颜色同时写到子元素上，盖过宿主写在内层文字上的链接色。 */
@@ -471,7 +520,7 @@ export interface CssLayerController {
   dispose(): void;
 }
 
-export function createCssLayer(): CssLayerController {
+export function createCssLayer(i18n: PluginI18n): CssLayerController {
   const g = getWebGlobals();
   const doc = g.document;
   if (!doc) {
@@ -484,6 +533,7 @@ export function createCssLayer(): CssLayerController {
   let observer: MinimalObserver | null = null;
   let mediaQuery: MinimalMediaQueryList | null = null;
   let rafId: number | null = null;
+  let replyWrap: ReturnType<typeof watchReplyCodeWrap> = null;
 
   // 按页面上的实际值比较：别的实例卸载时会删掉这个属性，这里要能补回来。
   const updateScheme = () => {
@@ -537,6 +587,8 @@ export function createCssLayer(): CssLayerController {
   };
 
   const removeStyle = () => {
+    replyWrap?.dispose();
+    replyWrap = null;
     style?.remove();
     style = null;
   };
@@ -562,6 +614,8 @@ export function createCssLayer(): CssLayerController {
         dark: replyAccentColor(prefs, "dark") ?? THEME_ACCENT,
         light: replyAccentColor(prefs, "light") ?? THEME_ACCENT,
       });
+      if (replyWrap) replyWrap.setDefault(prefs.wrapLines);
+      else replyWrap = watchReplyCodeWrap(i18n, prefs.wrapLines);
     },
     dispose() {
       active = false;
