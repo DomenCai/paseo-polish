@@ -7,7 +7,7 @@
       "description": "按 T3 Code 或 Claude app 的风格重做 Paseo 的界面，并把聊天里的工作过程收得更安静。"
     }
   },
-  "media": [],
+  "media": ["assets/polish-settings.png"],
   "requirements": {
     "paseo": ">=0.18.1"
   }
