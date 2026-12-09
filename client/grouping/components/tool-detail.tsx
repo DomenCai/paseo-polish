@@ -33,6 +33,7 @@ const MAX_INLINE_CHARS = 8000;
 const MAX_DIFF_LINES = 400;
 /** 命令框最多这么高，超长的命令（heredoc 等）在框内滚动，不把输出挤出视野。 */
 const HEAD_MAX_HEIGHT = 160;
+const HEAD_ACTION_ICON_SIZE = 14;
 
 function defaultsToWrap(inModal: boolean): boolean {
   if (Platform.OS === "ios") return !Platform.isPad;
@@ -275,10 +276,10 @@ function CopyButton({ value, theme }: { value: string; theme: PluginTheme }) {
       .catch(() => {});
   };
   return (
-    <Pressable onPress={handleCopy} hitSlop={6} style={styles.headButton}>
+    <Pressable onPress={handleCopy} hitSlop={4} style={styles.headAction}>
       <Icon
         name={copied ? "Check" : "Copy"}
-        size={12}
+        size={HEAD_ACTION_ICON_SIZE}
         color={copied ? theme.colors.statusSuccess : theme.colors.foregroundMuted}
       />
     </Pressable>
@@ -319,8 +320,10 @@ function HeadBox({
           {command}
         </ScrollView>
       )}
-      {wrapButton}
-      <CopyButton value={head.copy} theme={theme} />
+      <View style={styles.headActions}>
+        {wrapButton}
+        <CopyButton value={head.copy} theme={theme} />
+      </View>
     </View>
   );
 }
@@ -396,9 +399,9 @@ export function ToolDetailView({ call, theme, tokens, colors, unbounded, inModal
       accessibilityState={{ selected: wrap }}
       onPress={() => setWrapOverride(!wrap)}
       hitSlop={4}
-      style={[styles.wrapButton, { borderColor: wrap ? theme.colors.border : "transparent" }]}
+      style={[styles.headAction, wrap ? { backgroundColor: colors.hairline } : null]}
     >
-      <Icon name="TextWrap" size={16} color={wrap ? colors.textActive : colors.text} />
+      <Icon name="TextWrap" size={HEAD_ACTION_ICON_SIZE} color={theme.colors.foregroundMuted} />
     </Pressable>
   ) : null;
   const output = errorText !== "" || body.length > 0 ? (
@@ -449,6 +452,7 @@ const styles = StyleSheet.create({
   headText: {
     flex: 1,
     minWidth: 0,
+    paddingTop: 5,
   },
   headScroll: {
     maxHeight: HEAD_MAX_HEIGHT,
@@ -457,19 +461,20 @@ const styles = StyleSheet.create({
     alignItems: "flex-end",
     paddingHorizontal: 10,
   },
-  wrapButton: {
+  headActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  headAction: {
     alignItems: "center",
     justifyContent: "center",
-    borderWidth: StyleSheet.hairlineWidth,
     borderRadius: 4,
-    minHeight: 28,
-    minWidth: 28,
+    width: 28,
+    height: 28,
   },
   hiddenLink: {
     display: "none",
-  },
-  headButton: {
-    paddingVertical: 2,
   },
   body: {
     gap: 8,
