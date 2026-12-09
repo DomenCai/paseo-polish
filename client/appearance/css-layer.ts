@@ -15,6 +15,9 @@ import {
 const STYLE_ID = "polish-css";
 const SCHEME_ATTR = "data-polish-scheme";
 
+// 与 Paseo SDK 的 TextWrap 图标一致；网页代码块按钮不经过 React Native。
+const WRAP_ICON = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18M3 12h14a3.5 3.5 0 0 1 0 7h-4m3-3-3 3 3 3M3 19h6"/></svg>')}")`;
+
 type Scheme = "dark" | "light";
 
 // tsconfig 不包含 DOM lib（插件同时面向 iOS / Android / Web），这里声明最小所需 DOM 形状。
@@ -347,14 +350,25 @@ ${REPLY_CODE_BLOCK} > [${REPLY_WRAP_BUTTON}] {
   position: absolute;
   inset-block-start: 4px;
   inset-inline-end: 34px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
   border: 1px solid transparent;
   border-radius: 4px;
-  padding: 3px 6px;
+  padding: 0;
   background: var(--polish-code-block-bg);
   color: var(--colors-foreground);
   opacity: .72;
   cursor: pointer;
-  font-size: 11px;
+}
+${REPLY_CODE_BLOCK} > [${REPLY_WRAP_BUTTON}]::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  background-color: currentColor;
+  -webkit-mask: ${WRAP_ICON} center / contain no-repeat;
+  mask: ${WRAP_ICON} center / contain no-repeat;
 }
 ${REPLY_CODE_BLOCK} > [${REPLY_WRAP_BUTTON}]:is(:hover, :focus-visible, [aria-pressed="true"]) {
   border-color: var(--polish-code-border);
@@ -363,7 +377,8 @@ ${REPLY_CODE_BLOCK} > [${REPLY_WRAP_BUTTON}]:is(:hover, :focus-visible, [aria-pr
 @media ${COMPACT_QUERY} {
   ${REPLY_CODE_BLOCK} > [${REPLY_WRAP_BUTTON}] {
     inset-inline-end: 44px;
-    min-height: 32px;
+    height: 32px;
+    width: 32px;
   }
 }
 /* 4b. 链接用回复强调色。文件链接和命令链接（/prompts: 这类）一屏常有很多个，文字比网页链接弱一档（强调色混入正文色），

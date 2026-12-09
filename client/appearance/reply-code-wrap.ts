@@ -12,7 +12,6 @@ export const COMPACT_QUERY = `(width < ${COMPACT_WIDTH}px)`;
 interface Element {
   readonly isConnected: boolean;
   readonly nodeType: number;
-  textContent: string | null;
   closest(selector: string): Element | null;
   querySelector(selector: string): Element | null;
   querySelectorAll(selector: string): Iterable<Element>;
@@ -54,12 +53,9 @@ export function watchReplyCodeWrap(i18n: PluginI18n, defaultWrap: boolean) {
   };
   const updateButton = (block: Element, button: Element) => {
     const wrapped = isWrapped(block);
-    const label = i18n.t(messages, wrapped ? "detail.disableWrap" : "detail.enableWrap");
-    const text = i18n.t(messages, "detail.wrap");
-    if (button.textContent !== text) button.textContent = text;
     button.setAttribute("aria-pressed", String(wrapped));
-    button.setAttribute("aria-label", label);
-    button.setAttribute("title", label);
+    button.setAttribute("aria-label", i18n.t(messages, "detail.wrap"));
+    button.setAttribute("title", i18n.t(messages, wrapped ? "detail.disableWrap" : "detail.enableWrap"));
   };
   const refresh = () => {
     for (const [block, button] of controls) updateButton(block, button);

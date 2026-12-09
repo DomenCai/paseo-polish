@@ -391,14 +391,14 @@ export function ToolDetailView({ call, theme, tokens, colors, unbounded, inModal
   const wrapButton = controlsWrap ? (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={t(wrap ? "detail.disableWrap" : "detail.enableWrap")}
+      accessibilityLabel={t("detail.wrap")}
+      accessibilityHint={t(wrap ? "detail.disableWrap" : "detail.enableWrap")}
       accessibilityState={{ selected: wrap }}
       onPress={() => setWrapOverride(!wrap)}
+      hitSlop={4}
       style={[styles.wrapButton, { borderColor: wrap ? theme.colors.border : "transparent" }]}
     >
-      <Text style={[styles.sectionLabel, { color: wrap ? colors.textActive : colors.text }]}>
-        {t("detail.wrap")}
-      </Text>
+      <Icon name="TextWrap" size={16} color={wrap ? colors.textActive : colors.text} />
     </Pressable>
   ) : null;
   const output = errorText !== "" || body.length > 0 ? (
@@ -462,8 +462,8 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: 4,
-    minHeight: 24,
-    paddingHorizontal: 6,
+    minHeight: 28,
+    minWidth: 28,
   },
   hiddenLink: {
     display: "none",
