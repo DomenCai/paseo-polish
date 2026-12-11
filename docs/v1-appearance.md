@@ -27,7 +27,7 @@
 - 形态数值一律来自 `client/look/tokens.ts`；颜色用 Paseo 的 CSS 变量或 `color-mix`，以便跟随主题。
 
 **红线**（改坏了也只能是“退回原生样式”，不能白屏或错位）：
-- 只改装饰属性：`border-*`、`border-radius`、`box-shadow`、`background-color`、`backdrop-filter`、`color`（仅工作行文字、回复链接和笔记标题）、`font-weight`（仅笔记式行内代码）、`font-size`（仅回复里的 h1–h6）、`line-height`、`letter-spacing`、`padding`（仅气泡、输入框、行内代码和文件链接标签）、`transition`、滚动条。各排版风格都不换正文字体，`font-family` 不再在允许列表里。代码块的换行是交互例外：桌面和网页在原生复制按钮旁加「换行」，每个块独立覆盖默认值。桌面 App 和宽屏网页取「长行自动换行」设置，窄于 600px 的网页默认换行。不换行时只滚动里层代码，按钮和原生复制保留。原生 iOS / Android 回复的 Markdown 控件不由插件接管。
+- 只改装饰属性：`border-*`、`border-radius`、`box-shadow`、`background-color`、`backdrop-filter`、`color`（仅工作行文字、回复链接和笔记标题）、`font-weight`（仅笔记式行内代码）、`font-size`（仅回复里的 h1–h6）、`line-height`、`letter-spacing`、`padding`（仅气泡、输入框、行内代码和文件链接标签）、`transition`、滚动条。各排版风格都不换正文字体，`font-family` 不再在允许列表里。回复代码块在桌面 App 和宽屏网页遵循「长行自动换行」设置，窄于 600px 的网页默认换行。不换行时只滚动里层代码，原生复制按钮留在滚动区外。原生 iOS / Android 回复的 Markdown 控件不由插件接管。
 - 不改 `display`、`position`、`flex`、宽高、`pointer-events`。下列例外逐条限定，选择器失配时整条不生效、退回原生：
   1. 图标槽：仅在 `:is([data-testid="tool-call-group"], [data-testid="turn-summary"]) > div:first-child > [role="button"] > div:first-child:has(svg)` 上使用 `max-width: 0`、`margin-right: 0`、`opacity: 0`、`overflow: hidden`，用于去掉左侧 22px 图标槽。
   2. 文件链接标签：选择器限定在 `[data-testid="assistant-message"] a` 内（判据见下文“文件链接小标签”）；仅设 `padding`（`0.1em 0.4em 0.1em 0.3em`，em 随字号缩放，不进 tokens）、`border`（1px、前景色 18% 的 `color-mix`，圆角取 `inlineRadius`）和 `box-decoration-break: clone`。不加实心底色，链接文字色保持宿主原样。

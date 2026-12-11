@@ -152,7 +152,7 @@ const en = {
     },
     wrapLines: {
       label: "Wrap long lines",
-      hint: "Default on desktop and wide tablets. Tool output on phones wraps automatically. Use Wrap to change an individual tool output or code block. Reply code blocks require the desktop style layer",
+      hint: "Default on desktop and wide tablets. Tool output on phones wraps automatically. Use Wrap in a tool’s details to change wrapping for that output. Reply code blocks require the desktop style layer",
     },
     cssLayer: {
       label: "Desktop style layer",

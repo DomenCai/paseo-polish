@@ -2,7 +2,7 @@ Polish adds appearance presets, collapsible tool groups, and a workspace map to 
 
 Open **Settings → Plugins → Polish** to choose a layout and configure tool grouping. For Polish grouping, turn on **Merge tool calls** and set Paseo's **Chat display** to **Full**. Disable timeline replacements from other plugins when using Polish grouping.
 
-- Choose a compact, relaxed, or notes layout. Reply styling and per-code-block line wrapping are available on desktop and web.
+- Choose a compact, relaxed, or notes layout. On desktop and web, you can customize reply styling and choose whether long lines in code blocks wrap.
 - Expand work groups to inspect tools and reasoning, or keep only the final reply of a completed turn visible. Tool output wraps by default on phones. You can change wrapping in each tool's detail.
 - Use the workspace map to find recent work and browse projects by category across connected hosts.
 

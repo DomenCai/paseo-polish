@@ -1,22 +1,12 @@
-import type { PluginI18n } from "@getpaseo/plugin/client";
 import type { Preferences } from "../../shared/preferences";
 import { isDarkColor, replyAccentColor } from "../look/colors";
 import { currentStyleOptions, styleTokens, type StyleTokens } from "../look/tokens";
-import { isPaseoDesktop } from "../platform";
-import {
-  COMPACT_QUERY,
-  REPLY_CODE_BLOCK,
-  REPLY_CODE_TEXT,
-  REPLY_WRAP_BUTTON,
-  REPLY_WRAP_OVERRIDE,
-  watchReplyCodeWrap,
-} from "./reply-code-wrap";
+import { COMPACT_WIDTH, isPaseoDesktop } from "../platform";
 
 const STYLE_ID = "polish-css";
 const SCHEME_ATTR = "data-polish-scheme";
 
-// 与 Paseo SDK 的 TextWrap 图标一致；网页代码块按钮不经过 React Native。
-const WRAP_ICON = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18M3 12h14a3.5 3.5 0 0 1 0 7h-4m3-3-3 3 3 3M3 19h6"/></svg>')}")`;
+const REPLY_CODE_TEXT = ':is([data-testid="assistant-message"], [data-testid="polish-intermediate-reply"]) [data-paseo-markdown-tag="pre"] > [data-paseo-markdown-tag="code"]';
 
 type Scheme = "dark" | "light";
 
@@ -322,65 +312,18 @@ ${t.notesMarkdown ? notesMarkdown(t) : hairlineTables}
   box-decoration-break: clone !important;
 }
 
-/* 4a. 代码块可以单独覆盖默认换行规则，按钮和原生复制控件留在滚动区之外。 */
-${REPLY_CODE_BLOCK} {
-  --polish-code-white-space: ${wrapLines ? "pre-wrap" : "pre"};
-  --polish-code-word-wrap: ${wrapLines ? "anywhere" : "normal"};
-}
-${isPaseoDesktop() ? "" : `@media ${COMPACT_QUERY} {
-  ${REPLY_CODE_BLOCK} {
-    --polish-code-white-space: pre-wrap;
-    --polish-code-word-wrap: anywhere;
-  }
-}`}
-${REPLY_CODE_BLOCK}[${REPLY_WRAP_OVERRIDE}="on"] {
-  --polish-code-white-space: pre-wrap;
-  --polish-code-word-wrap: anywhere;
-}
-${REPLY_CODE_BLOCK}[${REPLY_WRAP_OVERRIDE}="off"] {
-  --polish-code-white-space: pre;
-  --polish-code-word-wrap: normal;
-}
-${REPLY_CODE_BLOCK} > ${REPLY_CODE_TEXT} {
-  white-space: var(--polish-code-white-space) !important;
-  overflow-wrap: var(--polish-code-word-wrap) !important;
+/* 4a. 只滚动代码文字，原生复制控件留在滚动区外。 */
+${REPLY_CODE_TEXT} {
+  white-space: ${wrapLines ? "pre-wrap" : "pre"} !important;
+  overflow-wrap: ${wrapLines ? "anywhere" : "normal"} !important;
   overflow-x: auto !important;
 }
-${REPLY_CODE_BLOCK} > [${REPLY_WRAP_BUTTON}] {
-  position: absolute;
-  inset-block-start: 4px;
-  inset-inline-end: 34px;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  padding: 0;
-  background: var(--polish-code-block-bg);
-  color: var(--colors-foreground);
-  opacity: .72;
-  cursor: pointer;
-}
-${REPLY_CODE_BLOCK} > [${REPLY_WRAP_BUTTON}]::before {
-  content: "";
-  width: 16px;
-  height: 16px;
-  background-color: currentColor;
-  -webkit-mask: ${WRAP_ICON} center / contain no-repeat;
-  mask: ${WRAP_ICON} center / contain no-repeat;
-}
-${REPLY_CODE_BLOCK} > [${REPLY_WRAP_BUTTON}]:is(:hover, :focus-visible, [aria-pressed="true"]) {
-  border-color: var(--polish-code-border);
-  opacity: 1;
-}
-@media ${COMPACT_QUERY} {
-  ${REPLY_CODE_BLOCK} > [${REPLY_WRAP_BUTTON}] {
-    inset-inline-end: 44px;
-    height: 32px;
-    width: 32px;
+${isPaseoDesktop() ? "" : `@media (width < ${COMPACT_WIDTH}px) {
+  ${REPLY_CODE_TEXT} {
+    white-space: pre-wrap !important;
+    overflow-wrap: anywhere !important;
   }
-}
+}`}
 /* 4b. 链接用回复强调色。文件链接和命令链接（/prompts: 这类）一屏常有很多个，文字比网页链接弱一档（强调色混入正文色），
    悬停时恢复完整强调色；带 :// 或 mailto:、tel: 的网页链接保持完整强调色。
    颜色同时写到子元素上，盖过宿主写在内层文字上的链接色。 */
@@ -535,7 +478,7 @@ export interface CssLayerController {
   dispose(): void;
 }
 
-export function createCssLayer(i18n: PluginI18n): CssLayerController {
+export function createCssLayer(): CssLayerController {
   const g = getWebGlobals();
   const doc = g.document;
   if (!doc) {
@@ -548,7 +491,6 @@ export function createCssLayer(i18n: PluginI18n): CssLayerController {
   let observer: MinimalObserver | null = null;
   let mediaQuery: MinimalMediaQueryList | null = null;
   let rafId: number | null = null;
-  let replyWrap: ReturnType<typeof watchReplyCodeWrap> = null;
 
   // 按页面上的实际值比较：别的实例卸载时会删掉这个属性，这里要能补回来。
   const updateScheme = () => {
@@ -602,8 +544,6 @@ export function createCssLayer(i18n: PluginI18n): CssLayerController {
   };
 
   const removeStyle = () => {
-    replyWrap?.dispose();
-    replyWrap = null;
     style?.remove();
     style = null;
   };
@@ -629,8 +569,6 @@ export function createCssLayer(i18n: PluginI18n): CssLayerController {
         dark: replyAccentColor(prefs, "dark") ?? THEME_ACCENT,
         light: replyAccentColor(prefs, "light") ?? THEME_ACCENT,
       });
-      if (replyWrap) replyWrap.setDefault(prefs.wrapLines);
-      else replyWrap = watchReplyCodeWrap(i18n, prefs.wrapLines);
     },
     dispose() {
       active = false;
