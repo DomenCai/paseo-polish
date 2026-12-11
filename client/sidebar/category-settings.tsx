@@ -132,10 +132,8 @@ export function CategorySettings({ theme, store }: { theme: PluginTheme; store: 
 
   return (
     <>
-      <SettingsSection title={t("sidebar.settings.categories.title")} info={t("sidebar.settings.categories.info")}
-        trailing={<Button theme={theme} label={t("sidebar.settings.categories.add")} disabled={settings.saving || categories.length >= 50} onPress={() => openEditor()} />}>
+      <SettingsSection title={t("sidebar.settings.categories.title")} info={t("sidebar.settings.categories.info")}>
         <SettingsCard>
-          {!categories.length && <SettingsRow label={t("sidebar.settings.categories.none")} />}
           {categories.map((category) => (
             <Pressable key={category.id} accessibilityRole="button" accessibilityLabel={t("sidebar.settings.categories.editNamed", { name: category.name })}
               disabled={settings.saving} onPress={() => openEditor(category)}
@@ -145,6 +143,16 @@ export function CategorySettings({ theme, store }: { theme: PluginTheme; store: 
               <Icon name="Pencil" size={14} color={theme.colors.foregroundMuted} />
             </Pressable>
           ))}
+          <Pressable accessibilityRole="button" disabled={settings.saving || categories.length >= 50}
+            onPress={() => openEditor()}
+            style={({ pressed }) => ({
+              flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, paddingVertical: 11,
+              backgroundColor: pressed ? theme.colors.surface2 : "transparent",
+              opacity: settings.saving || categories.length >= 50 ? 0.4 : 1,
+            })}>
+            <Icon name="Plus" size={15} color={theme.colors.foregroundMuted} />
+            <Text style={{ fontSize: 13, color: theme.colors.foregroundMuted }}>{t("sidebar.settings.categories.add")}</Text>
+          </Pressable>
         </SettingsCard>
       </SettingsSection>
       <SettingsSection title={t("sidebar.settings.preview.title")} info={t("sidebar.settings.preview.info")}>

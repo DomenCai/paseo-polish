@@ -1,5 +1,6 @@
 import { useSettings, useTranslation } from "@getpaseo/plugin/client";
 import {
+  Icon,
   SettingsCard,
   SettingsRow,
   SettingsSection,
@@ -30,6 +31,7 @@ import { AccentSwatches } from "./accent-swatches";
 // 界面用自己的选项名称，见 docs/design.md「设置项」。
 
 const RECENT_LIMITS = [3, 5, 8, 10, 15, 20];
+const tabIcons = { appearance: "Palette", sidebar: "PanelLeft", categories: "Tags" } as const;
 
 export function SettingsScreen({ theme, store }: PluginSurfaceProps & { store: DescriptorStore }) {
   const tab = useSettingsTab();
@@ -54,16 +56,26 @@ export function SettingsScreen({ theme, store }: PluginSurfaceProps & { store: D
 
   return (
     <>
-      <View accessibilityRole="tablist" style={{ flexDirection: "row", padding: 3, gap: 3, borderRadius: 10, backgroundColor: theme.colors.surface1 }}>
+      <View accessibilityRole="tablist" style={{
+        alignSelf: "flex-start", flexDirection: "row", maxWidth: "100%", padding: 2,
+        marginBottom: 16, borderRadius: 20, backgroundColor: theme.colors.surface1,
+      }}>
         {(Object.keys(tabLabels) as SettingsTab[]).map((key) => (
           <Pressable
             key={key}
             accessibilityRole="tab"
+            accessibilityLabel={t(tabLabels[key])}
             accessibilityState={{ selected: tab === key }}
             onPress={() => selectSettingsTab(key)}
-            style={{ flex: 1, alignItems: "center", paddingVertical: 8, borderRadius: 7, backgroundColor: tab === key ? theme.colors.surface2 : "transparent" }}
+            style={{
+              flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, flexShrink: 1,
+              paddingHorizontal: 10, paddingVertical: 4, borderRadius: 18, borderWidth: 1,
+              borderColor: tab === key ? theme.colors.border : "transparent",
+              backgroundColor: tab === key ? theme.colors.surface2 : "transparent",
+            }}
           >
-            <Text style={{ color: tab === key ? theme.colors.foreground : theme.colors.foregroundMuted, fontWeight: tab === key ? "600" : "400" }}>
+            <Icon name={tabIcons[key]} size={14} color={tab === key ? theme.colors.foreground : theme.colors.foregroundMuted} />
+            <Text style={{ fontSize: 13, color: tab === key ? theme.colors.foreground : theme.colors.foregroundMuted }}>
               {t(tabLabels[key])}
             </Text>
           </Pressable>
