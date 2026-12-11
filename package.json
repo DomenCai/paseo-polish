@@ -1,7 +1,7 @@
 {
   "name": "polish",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "files": [
     "paseo-plugin.json",
     "OVERVIEW.md",
