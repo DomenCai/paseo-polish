@@ -31,8 +31,8 @@ client/i18n.ts               界面文案（英文基准 + 中文），设置页
 client/look/colors.ts        颜色解析与工作行配色（正文色降透明度）
 client/appearance/           V1
 client/grouping/             V2
-shared/sidebar/              侧边栏数据层：项目归并、分类规则、过滤、三块划分（sections.ts）、树形；分类库与按设备的 view 设置
-client/sidebar/              侧边栏视图、行、自绘悬浮菜单（floating-menu.tsx），以及设置页里的分类与规则
+shared/sidebar/              侧边栏数据层：项目归并、手动分类、过滤、三块划分（sections.ts）、树形；分类库与按设备的 view 设置
+client/sidebar/              侧边栏视图、行、自绘悬浮菜单（floating-menu.tsx），以及设置页里的分类管理
 tests/sidebar/               侧边栏的 vitest 测试
 ```
 

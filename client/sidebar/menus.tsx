@@ -6,9 +6,9 @@ import { copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useMemo, useState } from "react";
 import type { ProjectInfo } from "../../shared/sidebar/assemble";
 import { projectDeleteCommand } from "../../shared/sidebar/project-actions";
-import { presets, type Hidden, type ViewSettings } from "../../shared/sidebar/settings";
+import { presets, setProjectCategory, type Hidden, type ViewSettings } from "../../shared/sidebar/settings";
 import { filterCounts, presetLevels, UNCATEGORIZED, type GroupNode, type Item, type ProjectTarget } from "../../shared/sidebar/tree";
-import { messages, type Translate } from "../i18n";
+import { messages } from "../i18n";
 import { FloatingMenu, type MenuEntry, type Rect, type RootEntry } from "./floating-menu";
 import type { Atlas } from "./use-atlas";
 
@@ -17,55 +17,41 @@ interface MenuBase {
   compact: boolean;
   anchor: Rect;
   atlas: Atlas;
-  openSettings: () => void;
+  openSettings: (tab: "sidebar" | "categories") => void;
   onClose: () => void;
 }
 
-function describeClassification(t: Translate, project: ProjectInfo, atlas: Atlas): string {
-  const { classification } = project;
-  if (classification.via === "manual") return t("sidebar.picker.viaManual");
-  if (classification.via === "rule") {
-    const index = atlas.library.rules.findIndex((rule) => rule.id === classification.ruleId);
-    return t("sidebar.picker.viaRule", { index: index + 1 });
-  }
-  return t("sidebar.picker.viaNone");
-}
-
 // 设置或清除项目的手动分类，作为二级菜单。
-function useCategorySubmenu(atlas: Atlas, projectKey: string, label: string, openSettings: () => void): RootEntry | null {
+function useCategorySubmenu(atlas: Atlas, projectKey: string, label: string, openSettings: (tab: "sidebar" | "categories") => void): RootEntry | null {
   const { t } = useTranslation(messages);
   const toast = useToast();
   const project = atlas.projects.get(projectKey);
   if (!project) return null;
   const settings = atlas.librarySettings;
-  const manual = atlas.library.manual[project.key];
-  const current = atlas.library.categories.find((category) => category.id === project.classification.categoryId);
+  const current = atlas.library.categories.find((category) => category.id === project.categoryId);
   const choose = async (categoryId: string | null) => {
     if (settings.status !== "ready") return;
-    const next = { ...settings.values.manual };
-    if (categoryId) next[project.key] = categoryId;
-    else delete next[project.key];
-    const saved = await settings.save({ ...settings.values, manual: next }, settings.revision);
+    const saved = await settings.save(setProjectCategory(settings.values, project.key, categoryId), settings.revision);
     if (!saved) toast.error(t("sidebar.picker.saveFailed"));
   };
   const entries: MenuEntry[] = [
     {
       type: "note",
-      key: "via",
-      text: describeClassification(t, project, atlas) + (project.facts.remote ? `\n${project.facts.remote}` : ""),
+      key: "location",
+      text: project.remote ?? project.path,
     },
   ];
   if (atlas.library.categories.length === 0) {
-    entries.push({ type: "item", key: "settings", label: t("sidebar.picker.addInSettings"), onSelect: openSettings });
+    entries.push({ type: "item", key: "settings", label: t("sidebar.picker.addInSettings"), onSelect: () => openSettings("categories") });
   } else {
-    entries.push({ type: "item", key: "rules", label: t("sidebar.picker.followRules"), checked: !manual, onSelect: () => void choose(null) });
+    entries.push({ type: "item", key: "uncategorized", label: t("sidebar.uncategorized"), checked: !current, onSelect: () => void choose(null) });
     entries.push({ type: "separator", key: "separator" });
     for (const category of atlas.library.categories) {
       entries.push({
         type: "item",
         key: category.id,
         label: `${category.emoji ? `${category.emoji} ` : ""}${category.name}`,
-        checked: manual === category.id,
+        checked: current?.id === category.id,
         onSelect: () => void choose(category.id),
       });
     }
@@ -246,7 +232,7 @@ export function TopMenu({
           type: "submenu",
           key: "categories",
           label: t("sidebar.view.categories"),
-          entries: [{ type: "item", key: "settings", label: t("sidebar.picker.addInSettings"), onSelect: openSettings }],
+          entries: [{ type: "item", key: "settings", label: t("sidebar.picker.addInSettings"), onSelect: () => openSettings("categories") }],
         }
       : filter("categories", t("sidebar.view.categories"), [
           ...atlas.library.categories.map((category) => ({
@@ -299,7 +285,7 @@ export function TopMenu({
       projects.map((project) => ({ value: project.key, label: project.name, detail: projectDetail(project) })),
     ),
     { type: "separator", key: "separator-settings" },
-    { type: "item", key: "settings", label: t("sidebar.view.moreSettings"), onSelect: openSettings },
+    { type: "item", key: "settings", label: t("sidebar.view.moreSettings"), onSelect: () => openSettings("sidebar") },
   );
   return <FloatingMenu {...base} label={t("sidebar.view.menu")} entries={entries} />;
 }

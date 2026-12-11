@@ -3,6 +3,7 @@ import { installAppearance } from "./client/appearance";
 import { installGrouping } from "./client/grouping";
 import { messages } from "./client/i18n";
 import { connectPreferences } from "./client/preferences-store";
+import { selectSettingsTab, type SettingsTab } from "./client/settings/tabs";
 import { SettingsScreen } from "./client/settings/settings-screen";
 import { createDescriptorStore } from "./client/sidebar/descriptors";
 import { Sidebar } from "./client/sidebar/sidebar";
@@ -11,7 +12,10 @@ import { Sidebar } from "./client/sidebar/sidebar";
 export default function contribute(client: PluginClientContext) {
   // 侧边栏和设置页（项目预览）共用一个 store，每台主机只订阅一次。
   const store = createDescriptorStore();
-  const openSettings = () => client.openSettings("preferences");
+  const openSettings = (tab: SettingsTab) => {
+    selectSettingsTab(tab);
+    client.openSettings("preferences");
+  };
   const cleanups = [
     connectPreferences(client),
     client.addSettingsScreen({

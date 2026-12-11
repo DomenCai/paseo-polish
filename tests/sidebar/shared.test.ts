@@ -1,12 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { preferences } from "../../shared/preferences";
 import { normalizeRemote, parseRemote, projectKeyOf } from "../../shared/sidebar/project-key";
-import { hostMatcher, pathMatcher, remoteMatcher } from "../../shared/sidebar/match";
-import { createClassifier } from "../../shared/sidebar/classify";
 import { assemble, type RawWorkspace } from "../../shared/sidebar/assemble";
 import { sidebarSections } from "../../shared/sidebar/sections";
 import { buildTree, flatten, groupsHolding, UNCATEGORIZED } from "../../shared/sidebar/tree";
-import { library, view } from "../../shared/sidebar/settings";
+import { library, setProjectCategory, view } from "../../shared/sidebar/settings";
 import { item } from "./item";
 
 describe("remote normalization", () => {
@@ -30,67 +28,6 @@ describe("remote normalization", () => {
   it("falls back to the repository root, then the directory", () => {
     expect(projectKeyOf({ hostId: "h1", remoteUrl: null, isGit: true, mainRepoRoot: "/r", projectRootPath: "/r/wt" })).toBe("local:h1:/r");
     expect(projectKeyOf({ hostId: "h1", isGit: false, projectRootPath: "/notes" })).toBe("dir:h1:/notes");
-  });
-});
-
-describe("rule matching", () => {
-  it("matches a folder and everything under it, with ~ as any home", () => {
-    const work = pathMatcher("~/Work");
-    expect(work("/Users/ada/Work")).toBe(true);
-    expect(work("/Users/ada/Work/api")).toBe(true);
-    expect(work("/home/ada/Work/api")).toBe(true);
-    expect(work("C:\\Users\\Ada\\Work\\api")).toBe(true);
-    expect(work("/Users/ada/Workshop")).toBe(false);
-    expect(work("/Users/ada/Personal/api")).toBe(false);
-  });
-  it("supports * and ** in paths", () => {
-    expect(pathMatcher("/srv/*/client-*")("/srv/a/client-x/sub")).toBe(true);
-    expect(pathMatcher("/srv/*/client-*")("/srv/a/b/client-x")).toBe(false);
-    expect(pathMatcher("/srv/**/client-*")("/srv/a/b/client-x")).toBe(true);
-  });
-  it("matches remotes by host, account or pasted URL", () => {
-    expect(remoteMatcher("gitlab.company.com")("gitlab.company.com/team/api")).toBe(true);
-    expect(remoteMatcher("github.com/ada")("github.com/ada/toy")).toBe(true);
-    expect(remoteMatcher("github.com/ada")("github.com/adam/toy")).toBe(false);
-    expect(remoteMatcher("git@github.com:Ada/toy.git")("github.com/ada/toy")).toBe(true);
-    expect(remoteMatcher("https://github.com/*/toy")("github.com/ada/toy")).toBe(true);
-  });
-  it("matches hosts by label glob or exact ID", () => {
-    expect(hostMatcher("work-*")({ id: "x", label: "Work-MBP" })).toBe(true);
-    expect(hostMatcher("srv_1")({ id: "srv_1", label: "home" })).toBe(true);
-    expect(hostMatcher("work-*")({ id: "x", label: "home" })).toBe(false);
-  });
-});
-
-describe("classification", () => {
-  const categories = [
-    { id: "work", name: "公司", emoji: "🏢", color: "blue" as const },
-    { id: "fun", name: "兴趣", emoji: "🌱", color: "green" as const },
-  ];
-  const facts = { key: "git:github.com/ada/toy", remote: "github.com/ada/toy", paths: ["/Users/ada/Work/toy"], hosts: [{ id: "h", label: "work-mbp" }] };
-  it("uses the first matching rule in order", () => {
-    const classify = createClassifier({
-      categories,
-      manual: {},
-      rules: [
-        { id: "r1", kind: "remote", pattern: "github.com/ada", categoryId: "fun" },
-        { id: "r2", kind: "path", pattern: "~/Work", categoryId: "work" },
-      ],
-    });
-    expect(classify(facts)).toEqual({ categoryId: "fun", via: "rule", ruleId: "r1" });
-  });
-  it("lets a manual choice win and ignores deleted categories", () => {
-    const classify = createClassifier({
-      categories,
-      manual: { [facts.key]: "work", other: "gone" },
-      rules: [{ id: "r1", kind: "remote", pattern: "github.com/ada", categoryId: "fun" }],
-    });
-    expect(classify(facts)).toEqual({ categoryId: "work", via: "manual" });
-    expect(createClassifier({ categories, manual: { [facts.key]: "gone" }, rules: [] })(facts)).toEqual({ categoryId: null, via: null });
-  });
-  it("matches host rules", () => {
-    const classify = createClassifier({ categories, manual: {}, rules: [{ id: "r", kind: "host", pattern: "work-*", categoryId: "work" }] });
-    expect(classify(facts).categoryId).toBe("work");
   });
 });
 
@@ -126,18 +63,18 @@ describe("assemble", () => {
         { hostId: "h2", workspace: raw("f") },
       ],
       hosts,
-      { categories: [{ id: "work", name: "公司", emoji: "", color: "gray" }], manual: {}, rules: [{ id: "r", kind: "path", pattern: "~/Work", categoryId: "work" }] },
+      { categories: [{ id: "work", name: "公司", emoji: "", color: "gray" }], manual: { "git:github.com/acme/api": "work" } },
       new Set(["h2:f"]),
     );
     expect(items.map((item) => item.key).sort()).toEqual(["h1:a", "h1:b", "h2:c"]);
     expect(projects.size).toBe(1);
     const project = projects.get("git:github.com/acme/api")!;
     expect(project.name).toBe("api");
-    expect(project.facts.hosts.map((host) => host.id).sort()).toEqual(["h1", "h2"]);
+    expect(project.hosts.map((host) => host.id).sort()).toEqual(["h1", "h2"]);
     expect(items.every((item) => item.categoryId === "work")).toBe(true);
     expect(items.find((item) => item.key === "h1:b")!.worktree).toBe(true);
   });
-  const emptyLibrary = { categories: [], manual: {}, rules: [] };
+  const emptyLibrary = { categories: [], manual: {} };
   it("keeps an empty checkout on a second machine without adding a workspace or exposing Remote Hand internals", () => {
     const open = raw("a");
     const api = {
@@ -159,6 +96,23 @@ describe("assemble", () => {
     expect(items.map(({ key }) => key)).toEqual(["h1:a"]);
     expect(emptyProjects).toEqual([{ hostId: "h2", projectId: "p", projectKey: "git:github.com/acme/api", categoryId: UNCATEGORIZED }]);
   });
+  it("assigns and clears the same repository on two machines, including a checkout with no workspaces", () => {
+    const projectKey = "git:github.com/acme/api";
+    const lib = { categories: [{ id: "work", name: "Work", emoji: "", color: "blue" as const }], manual: { unrelated: "work" } };
+    const workspaces = [{ hostId: "h1", workspace: raw("main") }];
+    const catalog = [{ hostId: "h2", project: {
+      projectId: "copy", projectKey: "remote:github.com/acme/api", projectDisplayName: "api",
+      projectKind: "git" as const, projectRootPath: "/srv/api",
+    } }];
+    const assigned = setProjectCategory(lib, projectKey, "work");
+    const cleared = setProjectCategory(assigned, projectKey, null);
+    for (const [values, expected] of [[assigned, "work"], [cleared, null]] as const) {
+      const { projects, emptyProjects, items } = assemble(workspaces, hosts, values, new Set(), catalog);
+      expect([...projects.values()]).toMatchObject([{ hosts: [{ id: "h1" }, { id: "h2" }], categoryId: expected }]);
+      expect([items[0].categoryId, emptyProjects[0].categoryId]).toEqual(Array(2).fill(expected ?? UNCATEGORIZED));
+    }
+    expect(cleared.manual).toEqual({ unrelated: "work" });
+  });
   it.each(["github.com", "ssh.github.com:443"])("keeps the key and manual category after a subdirectory gains a workspace (%s)", (host) => {
     const key = "git:github.com/acme/api";
     const project = {
@@ -176,25 +130,21 @@ describe("assemble", () => {
     expect(after.items).toMatchObject([{ projectId: project.projectId, projectKey: key, categoryId: "mine" }]);
   });
 
-  it.each([["host", "linux"], ["path", "/home/ada"]] as const)("only uses an empty checkout for %s rules when the entire group is empty", (kind, pattern) => {
+  it("preserves active project names when showing empty checkouts on another machine", () => {
     const workspaces = [{ hostId: "h1", workspace: raw("w") }];
     const catalog = [{ hostId: "h2", project: {
       projectId: "other", projectDisplayName: "aaa", projectRootPath: "/home/ada/aaa", projectKind: "git" as const,
       projectKey: "remote:github.com/acme/api",
     } }];
-    const lib = {
-      categories: [{ id: "private", name: "Private", emoji: "", color: "gray" as const }], manual: {},
-      rules: [{ id: "r", kind, pattern, categoryId: "private" }],
-    };
-    const active = assemble(workspaces, hosts, lib);
-    const shown = assemble(workspaces, hosts, lib, new Set(), catalog);
-    const onlyEmpty = assemble([], hosts, lib, new Set(), catalog);
+    const active = assemble(workspaces, hosts, emptyLibrary);
+    const shown = assemble(workspaces, hosts, emptyLibrary, new Set(), catalog);
+    const onlyEmpty = assemble([], hosts, emptyLibrary, new Set(), catalog);
     expect(shown.items).toEqual(active.items);
     const [project] = shown.projects.values();
-    expect(project.facts).toEqual([...active.projects.values()][0].facts);
+    expect(project.name).toBe([...active.projects.values()][0].name);
     expect(project.hosts).toEqual([...hosts.values()]);
     expect(shown.emptyProjects).toMatchObject([{ hostId: "h2", categoryId: UNCATEGORIZED }]);
-    expect([...onlyEmpty.projects.values()]).toMatchObject([{ name: "aaa", classification: { categoryId: "private" } }]);
+    expect([...onlyEmpty.projects.values()]).toMatchObject([{ name: "aaa", categoryId: null }]);
   });
 
   const missingRemote = raw("old-worktree", {
@@ -205,7 +155,7 @@ describe("assemble", () => {
   it("joins a remote-less worktree to the unique remote for its host and main root, regardless of list order", () => {
     for (const order of [[missingRemote, checkout], [checkout, missingRemote]]) {
       const { items, projects } = assemble(order.map(workspace => ({ hostId: "h1", workspace })), hosts, emptyLibrary);
-      expect([...projects.values()]).toMatchObject([{ name: "HiHobby", facts: { remote: "github.com/acme/api" } }]);
+      expect([...projects.values()]).toMatchObject([{ name: "HiHobby", remote: "github.com/acme/api" }]);
       expect(items.map(item => item.projectKey)).toEqual(Array(2).fill("git:github.com/acme/api"));
     }
   });
@@ -232,7 +182,7 @@ describe("assemble", () => {
       }),
     });
     for (const [a, b] of [[8, 9], [10, 9]]) {
-      const { projects, items } = assemble([group("main-shell", a), group("settings", b)], hosts, { categories: [], manual: {}, rules: [] });
+      const { projects, items } = assemble([group("main-shell", a), group("settings", b)], hosts, { categories: [], manual: {} });
       expect([...projects.values()]).toMatchObject([{ name: "HiHobby", time: Date.parse(today(Math.max(a, b))) }]);
       expect(items.map(item => item.projectName)).toEqual(["HiHobby", "HiHobby"]);
     }
@@ -240,7 +190,7 @@ describe("assemble", () => {
   const createdAt = "2026-10-27T09:06:51.664Z";
   function recentToday(...workspaces: RawWorkspace[]) {
     const { items } = assemble(
-      workspaces.map(workspace => ({ hostId: "h1", workspace })), hosts, { categories: [], manual: {}, rules: [] },
+      workspaces.map(workspace => ({ hostId: "h1", workspace })), hosts, { categories: [], manual: {} },
     );
     const { recent } = sidebarSections({
       items, levels: [], hidden: { categories: [], hosts: [], projects: [] },
@@ -324,8 +274,18 @@ describe("tree", () => {
 });
 
 describe("settings", () => {
+  it("reads existing categories and assignments while ignoring retired settings", () => {
+    const category = { id: "work", name: "Work", emoji: "", color: "gray" };
+    const manual = { "git:github.com/acme/api": "work" };
+    const stored = { categories: [category], manual, rules: [{ id: "r", kind: "host", pattern: "*", categoryId: "work" }] };
+    const parsed = library.schema.parse(stored);
+    expect(parsed).toEqual({ categories: [category], manual });
+    const workspaces = [raw("assigned"), raw("other", { gitRuntime: { remoteUrl: "https://github.com/acme/other" } })];
+    const { items } = assemble(workspaces.map(workspace => ({ hostId: "h", workspace })), new Map(), parsed);
+    expect(items.map(item => item.categoryId)).toEqual(["work", UNCATEGORIZED]);
+  });
   it("parses empty documents to complete defaults", () => {
-    expect(library.schema.parse({})).toEqual({ categories: [], rules: [], manual: {} });
+    expect(library.schema.parse({})).toEqual({ categories: [], manual: {} });
     expect(view.schema.parse({})).toEqual({
       preset: "host-project",
       showAllProjects: false,

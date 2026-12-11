@@ -1,7 +1,7 @@
 import { defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
 
-// 侧边栏的两份设置：分类与规则存在主机上、所有设备共用；分组方式、过滤和折叠状态按设备保存。
+// 侧边栏的两份设置：分类和项目归属存在主机上、所有设备共用；分组方式、过滤和折叠状态按设备保存。
 // 最近窗口、条数、显示字段和圆点属于 host 偏好，见 shared/preferences.ts 的 `sidebar`。
 
 export const categoryColors = ["gray", "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"] as const;
@@ -15,30 +15,24 @@ export const categorySchema = z.object({
 });
 export type Category = z.infer<typeof categorySchema>;
 
-export const ruleKinds = ["remote", "path", "host"] as const;
-export type RuleKind = (typeof ruleKinds)[number];
-
-export const ruleSchema = z.object({
-  id: z.string().min(1),
-  kind: z.enum(ruleKinds),
-  pattern: z.string().trim().min(1).max(300),
-  categoryId: z.string().min(1),
-});
-export type Rule = z.infer<typeof ruleSchema>;
-
 export const library = defineSettings({
   id: "library",
   scope: "host",
   version: 1,
   schema: z.object({
     categories: z.array(categorySchema).max(50).default([]),
-    // 有序：从上到下第一条匹配的规则决定项目的分类。
-    rules: z.array(ruleSchema).max(200).default([]),
-    // projectKey → categoryId，优先于所有规则。
+    // projectKey → categoryId。
     manual: z.record(z.string(), z.string()).default({}),
   }),
 });
 export type Library = z.infer<typeof library.schema>;
+
+export function setProjectCategory(values: Library, projectKey: string, categoryId: string | null): Library {
+  const manual = { ...values.manual };
+  if (categoryId === null) delete manual[projectKey];
+  else manual[projectKey] = categoryId;
+  return { ...values, manual };
+}
 
 export const presets = ["host-project", "category-project", "project", "host", "flat"] as const;
 export type Preset = (typeof presets)[number];

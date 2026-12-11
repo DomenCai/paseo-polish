@@ -7,7 +7,7 @@ import { REMOTE_HAND_SESSION_KEY } from "../../shared/sidebar/placeholder";
 import { library, type Library } from "../../shared/sidebar/settings";
 import { useDescriptors, type DescriptorStore } from "./descriptors";
 
-const EMPTY_LIBRARY: Library = { categories: [], rules: [], manual: {} };
+const EMPTY_LIBRARY: Library = { categories: [], manual: {} };
 
 export interface HostSummary extends HostInfo {
   online: boolean;

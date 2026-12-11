@@ -120,7 +120,7 @@ function groupLabel(node: GroupNode, atlas: Atlas, categories: ReadonlyMap<strin
   }
   const project = atlas.projects.get(node.value);
   const name = project?.name ?? node.value;
-  const category = project?.classification.categoryId ? categories.get(project.classification.categoryId) : undefined;
+  const category = project?.categoryId ? categories.get(project.categoryId) : undefined;
   return { title: name, visual: { kind: "tile", tile: projectTile(name, node.value, category) } };
 }
 
@@ -196,7 +196,7 @@ export function Sidebar({
   navigation,
   store,
   openSettings,
-}: PluginSidebarViewProps & { store: DescriptorStore; openSettings: () => void }) {
+}: PluginSidebarViewProps & { store: DescriptorStore; openSettings: (tab: "sidebar" | "categories") => void }) {
   const { t } = useTranslation(messages);
   const compact = layout.compact;
   const [prefs, updatePrefs] = useViewPreferences();
@@ -439,7 +439,7 @@ export function Sidebar({
           {levels.includes("category") && atlas.library.categories.length === 0 && atlas.librarySettings.status === "ready" ? (
             <Pressable
               accessibilityRole="button"
-              onPress={openSettings}
+              onPress={() => openSettings("categories")}
               style={(state) => ({
                 marginHorizontal: 12,
                 marginVertical: 6,
