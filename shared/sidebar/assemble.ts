@@ -1,9 +1,9 @@
 // Turns the workspaces every host lists into sidebar items: one project per remote, a category per project.
 import { createClassifier, type Classification, type ProjectFacts } from "./classify";
 import { isRemoteHandPlaceholderPath } from "./placeholder";
-import { projectKeyOf } from "./project-key";
+import { catalogProjectKeyOf, projectKeyOf } from "./project-key";
 import type { Library } from "./settings";
-import { latestTime, UNCATEGORIZED, type Item, type Status } from "./tree";
+import { latestTime, UNCATEGORIZED, type EmptyProject, type Item, type Status } from "./tree";
 
 // The parts of a Paseo workspace descriptor read here.
 export interface RawWorkspace {
@@ -41,9 +41,18 @@ export interface HostInfo {
   label: string;
 }
 
+interface RawProject {
+  projectId: string;
+  projectKey?: string;
+  projectDisplayName: string;
+  projectRootPath: string;
+  projectKind: RawWorkspace["projectKind"];
+}
+
 export interface ProjectInfo {
   key: string;
   name: string;
+  hosts: HostInfo[];
   facts: ProjectFacts;
   classification: Classification;
   time: number;
@@ -52,6 +61,7 @@ export interface ProjectInfo {
 export interface Assembly {
   items: Item[];
   projects: Map<string, ProjectInfo>;
+  emptyProjects: EmptyProject[];
 }
 
 export function assemble(
@@ -60,10 +70,13 @@ export function assemble(
   library: Pick<Library, "categories" | "rules" | "manual">,
   // `${hostId}:${workspaceId}` of workspaces to leave out, such as remote-hand placeholders found by agent metadata.
   hidden: ReadonlySet<string> = new Set(),
+  catalog: readonly { hostId: string; project: RawProject }[] = [],
 ): Assembly {
   const drafts: { item: Omit<Item, "categoryId" | "projectName">; paths: string[]; repoName?: string; displayName: string; rootKey: string | null }[] = [];
   const remoteByRoot = new Map<string, string | null>();
+  const populated = new Set<string>();
   for (const { hostId, workspace } of workspaces) {
+    populated.add(`${hostId}:${workspace.projectId}`);
     const key = `${hostId}:${workspace.id}`;
     const directory = workspace.workspaceDirectory ?? workspace.projectRootPath;
     if (workspace.background || workspace.archivingAt || hidden.has(key) || isRemoteHandPlaceholderPath(directory)) continue;
@@ -122,24 +135,48 @@ export function assemble(
 
   const classify = createClassifier(library);
   const projects = new Map<string, ProjectInfo>();
-  for (const [key, list] of grouped) {
-    // 同一远端在不同机器上可能用了不同目录名；按名称固定选一个，与活动时间无关。
-    const name = list.flatMap((draft) => draft.repoName ? [draft.repoName] : []).sort()[0]
-      ?? list.map((draft) => draft.displayName).sort()[0];
-    const hostIds = [...new Set(list.map((draft) => draft.item.hostId))];
+  const emptyByKey = new Map<string, typeof catalog[number][]>();
+  for (const entry of catalog) {
+    const { hostId, project } = entry;
+    const path = project.projectRootPath;
+    if (populated.has(`${hostId}:${project.projectId}`) || isRemoteHandPlaceholderPath(path)) continue;
+    const key = catalogProjectKeyOf({ hostId, isGit: project.projectKind === "git", projectRootPath: path }, project.projectKey);
+    const entries = emptyByKey.get(key);
+    if (entries) entries.push(entry);
+    else emptyByKey.set(key, [entry]);
+  }
+  const emptyProjects: EmptyProject[] = [];
+  for (const key of new Set([...grouped.keys(), ...emptyByKey.keys()])) {
+    const list = grouped.get(key) ?? [];
+    const empty = emptyByKey.get(key) ?? [];
+    // 已有工作区决定项目名与分类；只有完全空的分组才用目录中的路径与主机匹配规则。
+    const sources = list.length ? list : empty.map(({ project }) => ({
+      paths: [project.projectRootPath],
+      repoName: project.projectKind === "git" ? project.projectRootPath.split(/[/\\]+/).filter(Boolean).at(-1) : undefined,
+      displayName: project.projectDisplayName,
+    }));
+    const name = sources.flatMap(({ repoName }) => repoName ? [repoName] : []).sort()[0]
+      ?? sources.map(({ displayName }) => displayName).sort()[0];
+    const hostInfo = (ids: string[]) => [...new Set(ids)].map((id) => hosts.get(id) ?? { id, label: id });
+    const activeHosts = list.map(({ item }) => item.hostId);
+    const catalogHosts = empty.map(({ hostId }) => hostId);
     const facts: ProjectFacts = {
       key,
       remote: key.startsWith("git:") ? key.slice(4) : null,
-      paths: [...new Set(list.flatMap((draft) => draft.paths))],
-      hosts: hostIds.map((id) => ({ id, label: hosts.get(id)?.label ?? id })),
+      paths: [...new Set(sources.flatMap(({ paths }) => paths))],
+      hosts: hostInfo(list.length ? activeHosts : catalogHosts),
     };
     const time = list.reduce((latest, draft) => Math.max(latest, draft.item.time), 0);
-    projects.set(key, { key, name, facts, classification: classify(facts), time });
+    const classification = classify(facts);
+    projects.set(key, { key, name, facts, hosts: hostInfo([...activeHosts, ...catalogHosts]), classification, time });
+    for (const { hostId, project } of empty) {
+      emptyProjects.push({ hostId, projectId: project.projectId, projectKey: key, categoryId: classification.categoryId ?? UNCATEGORIZED });
+    }
   }
 
   const items: Item[] = drafts.map(({ item }) => {
     const project = projects.get(item.projectKey)!;
     return { ...item, projectName: project.name, categoryId: project.classification.categoryId ?? UNCATEGORIZED };
   });
-  return { items, projects };
+  return { items, projects, emptyProjects };
 }

@@ -3,18 +3,18 @@ import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { messages } from "../i18n";
 
 /**
- * 四套配色主题，界面名 深墨、暖纸、炭灰、素白，分别取材自 T3 Code 暗色、Claude 亮色、Blue Topaz 暗色和亮色。
- * Claude 暗色由 Paseo 内置的 `claude` 主题承担，T3 不做亮色（见 docs/design.md「配色」）。
+ * 四套配色主题：深墨、暖纸、炭灰、素白（见 docs/design.md「配色」）。
+ * Claude 暗色由 Paseo 内置的 `claude` 主题承担。
  * 14 个色槽全部显式指定，不依赖 Paseo 自动派生；表面层级、侧栏状态与三级文字对比度
  * 均按 Paseo `theme-contrast.test.ts` 下限校验通过。
  */
 export const POLISH_THEMES: readonly PluginThemeContribution<PluginText>[] = [
   {
-    id: "t3-dark",
+    id: "t3-dark", // 宿主保存此 ID 作为深墨的主题选择。
     name: messages.message("theme.ink"),
     appearance: "dark",
     colors: {
-      // 取自 T3 Code：近纯黑画布 + 微抬升卡片，冷中性层级分明，不发灰
+      // 近纯黑画布与略亮的卡片，靠冷中性色的明度差区分层级。
       background: "#09090b",
       foreground: "#f3f4f6",
       raised: "#141418",

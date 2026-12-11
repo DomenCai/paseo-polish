@@ -88,7 +88,7 @@
 - **颜色**：文字用 `theme.colors.foreground` 降透明度（暗色约 55%，亮色约 60%），hover / 展开时变成 `foreground`；动词、对象、元信息、图标、`›` 同一颜色；`statusDanger` 只用在失败图标和失败标记上（卡片样式不带图标，失败成员行末尾加红色 “failed” 文字）。不再用 `foregroundMuted`。
 - **展开容器**：按偏好 `expandStyle`（竖线 / 卡片）分两种，与排版风格无关。
   - `card`（Claude）：透明底、1px 细边框（颜色同 CSS 层的细边）、`controlRadius` 圆角，成员行之间 hairline 分隔线，成员行不显示图标。
-  - `rail`（T3、Blue Topaz）：无底无框，左侧一条 1px 细竖线，成员行带 13px 图标。
+  - `rail`（竖线）：无底无框，左侧一条 1px 细竖线，成员行带 13px 图标。
   - 两种都去掉现在的 `surface1` 填充底色。三层展开里第三层的调用详情（命令输出、diff 等代码块）仍可保留 `surface1` 底，它是内容不是容器。
 - **成员行文字**：有 `detail.description` 时显示描述，否则「动词 + 对象」。Paseo 0.18.2 只有 `sub_agent` 带 `description`，`shell` 没有（见 design.md），所以命令行仍是「Run + 命令」。不要自己从命令里猜描述。
 - **思考标题**：`summary.ts` 生成思考行标题时去掉 Markdown 标记（`**`、`__`、行首 `#`、反引号），现在 Codex 思考会显示成 `**Checking signature deduplication** **Designing determ…**`。

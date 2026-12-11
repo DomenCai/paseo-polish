@@ -26,7 +26,7 @@ export interface Atlas extends Assembly {
   loading: boolean;
 }
 
-export function useAtlas(store: DescriptorStore): Atlas {
+export function useAtlas(store: DescriptorStore, showAllProjects = false): Atlas {
   const hostList = useHosts();
   const online = useMemo(() => hostList.filter((host) => host.status === "online").map((host) => host.serverId), [hostList]);
   const version = useDescriptors(store, online);
@@ -68,9 +68,9 @@ export function useAtlas(store: DescriptorStore): Atlas {
   }, [refs, placeholderGroups]);
 
   const assembly = useMemo(
-    () => assemble(store.entries(), hostMap, libraryValues, hidden),
+    () => assemble(store.entries(), hostMap, libraryValues, hidden, showAllProjects ? store.projects() : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [store, version, hostMap, libraryValues, hidden],
+    [store, version, hostMap, libraryValues, hidden, showAllProjects],
   );
 
   return {

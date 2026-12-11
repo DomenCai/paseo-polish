@@ -7,7 +7,17 @@ function fakeHost() {
   const observers: Observer[] = [];
   const calls = { subscribe: 0, pages: [] as string[] };
   let failNext = 0;
+  type Project = { projectId: string; projectDisplayName?: string };
+  type Update = { kind: "upsert"; project: Project } | { kind: "remove"; projectId: string };
+  let projectObserver: ((update: Update) => void) | undefined;
   const api = {
+    projects: {
+      list: vi.fn(async (): Promise<{ projects: Project[] }> => ({ projects: [{ projectId: "empty-project" }] })),
+      subscribe: (handler: (update: Update) => void) => {
+        projectObserver = handler;
+        return () => { projectObserver = undefined; };
+      },
+    },
     workspaces: {
       list: vi.fn(async (options: { subscribe?: object; page?: { cursor?: string } }) => {
         if (options.subscribe) {
@@ -33,21 +43,67 @@ function fakeHost() {
       }),
     },
   };
-  return { api, observers, calls, failOnce: (count = 1) => (failNext = count) };
+  return { api, observers, calls, projectUpdate: (update: Update) => projectObserver?.(update), failOnce: (count = 1) => (failNext = count) };
 }
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 describe("descriptor store", () => {
-  it("loads every page of a host", async () => {
+  it("loads every workspace page and the independent project directory", async () => {
     const host = fakeHost();
     const store = createDescriptorStore(() => host.api as never);
     store.sync(["h1"]);
     await vi.runAllTimersAsync();
     expect(store.entries().map((entry) => entry.workspace.id).sort()).toEqual(["w1", "w2"]);
+    expect(store.projects().map((entry) => entry.project.projectId)).toEqual(["empty-project"]);
     expect(store.loaded("h1")).toBe(true);
     expect(host.calls.pages).toEqual(["c1"]);
+    store.dispose();
+  });
+
+  it("retries only the catalog, retaining the last catalog and merging changes during the retry", async () => {
+    const host = fakeHost();
+    const store = createDescriptorStore(() => host.api as never);
+    store.sync(["h1"]);
+    await vi.advanceTimersByTimeAsync(0);
+    const listing = host.api.projects.list;
+    let finish!: (result: Awaited<ReturnType<typeof listing>>) => void;
+    listing.mockRejectedValueOnce(new Error("unavailable")).mockRejectedValueOnce(new Error("busy"))
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    host.observers[0].error?.(new Error("reconnect"));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(store.projects().map(({ project }) => project.projectId)).toEqual(["empty-project"]);
+    expect(store.entries().map(({ workspace }) => workspace.id)).toEqual(["w1", "w2"]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(listing).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(1);
+    host.projectUpdate({ kind: "remove", projectId: "empty-project" });
+    host.projectUpdate({ kind: "upsert", project: { projectId: "new", projectDisplayName: "current" } });
+    finish({ projects: [{ projectId: "empty-project" }, { projectId: "new", projectDisplayName: "stale" }, { projectId: "other" }] });
+    await vi.runAllTimersAsync();
+    expect(store.projects().map(({ project }) => project)).toEqual([{ projectId: "new", projectDisplayName: "current" }, { projectId: "other" }]);
+    expect(host.calls.subscribe).toBe(2);
+    store.dispose();
+  });
+
+  it.each(["offline", "dispose"])("stops pending catalog retries and ignores late reads on %s", async (stop) => {
+    const waiting = fakeHost();
+    const reading = fakeHost();
+    let finish!: (result: { projects: { projectId: string }[] }) => void;
+    reading.api.projects.list.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    waiting.api.projects.list.mockRejectedValueOnce(new Error("unavailable"));
+    const store = createDescriptorStore(id => (id === "waiting" ? waiting : reading).api as never);
+    store.sync(["waiting", "reading"]);
+    await vi.advanceTimersByTimeAsync(0);
+    if (stop === "offline") store.sync([]); else store.dispose();
+    const version = store.getVersion();
+    finish({ projects: [{ projectId: "late" }] });
+    await vi.runAllTimersAsync();
+    expect(waiting.api.projects.list).toHaveBeenCalledTimes(1);
+    expect(store.projects()).toEqual([]);
+    expect(store.getVersion()).toBe(version);
     store.dispose();
   });
 

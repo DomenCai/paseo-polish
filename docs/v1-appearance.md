@@ -1,6 +1,6 @@
 # V1：外观与原生分组美化
 
-目标：在不替换任何核心时间线行的前提下，让 Paseo 在 Mac 桌面上第一眼就像 T3 Code、Claude app 或 Blue Topaz；iOS 上至少换上新配色。改动范围见 design.md「用户已定的决定（2026-12-01）」第 1 条。设计依据见 [design.md](design.md)，源码依据见 [paseo-facts.md](paseo-facts.md)。
+目标：在不替换核心时间线行的前提下，为 Paseo 桌面端提供独立的配色和排版预设，并让 iOS 支持切换配色。改动范围见 design.md「用户已定的决定（2026-12-01）」第 1 条。设计依据见 [design.md](design.md)，源码依据见 [paseo-facts.md](paseo-facts.md)。
 
 ## 文件归属
 
@@ -15,8 +15,7 @@
 
 ### 1. 四套配色
 
-用 `client.addTheme` 注册 深墨、暖纸、炭灰、素白（原 T3 Dark、Claude Light、Blue Topaz Dark、Blue Topaz Light），十四个颜色都给出，不依赖 Paseo 派生。主题始终注册，不跟着偏好变。各套的取色来源和关键色值见 design.md「配色」。
-- 从 `POLISH_THEMES` 里删掉 T3 Light 和 Claude Dark。
+用 `client.addTheme` 注册深墨、暖纸、炭灰、素白，十四个颜色都给出，不依赖 Paseo 派生。主题始终注册，不跟着偏好变。各套的配色特点和关键色值见 design.md「配色」。
 - Blue Topaz 两套按 design.md 的色值落到 14 个色槽，再按对比度下限微调（亮色次要文字要加深，`surface3` / `surface4` 要拉开）。
 - 暗色重点打磨：surface 层级要能分辨，sidebar 的 hover / selected 要清楚，三级文字（foregroundExtraMuted）要够对比。可以参考 `APP/styles/theme-contrast.test.ts` 的对比度下限。
 
@@ -42,8 +41,8 @@
 - 用户气泡：去掉右上尖角，按排版风格设置圆角和内边距。
 - 回复正文：改行高；标题字号收到只比正文略大（见 design.md「排版风格」）。
 - 代码块：圆角、细边、轻微底色差。
-- 行内代码（T3 / Claude）：比现在更淡的 `color-mix(in srgb, 前景色 N%, transparent)` 底色（N 从 10 往下调，按截图定）、无边框、`inlineRadius` 圆角、`padding: 0.1em 0.35em`、`box-decoration-break: clone`。表格里成排出现时不能像一排按钮。
-- Markdown 表格（T3 / Claude）：去掉原生的表头底色和隔行底色（原生取 `surface2` / `surface0` / `surface1`，见 `APP/components/markdown/styles.ts:89`），去掉竖线和外框，只留行之间的横向细线（颜色同全局细边）。表格元素在 DOM 上带 `data-paseo-markdown-tag`（`table`、`tr`、`th`、`td`，见 `APP/assistant-selection-copy/content.web.ts:35`），实现时先在 DOM 里确认选择器能命中。
+- 行内代码（紧凑、舒展）：淡色底（`color-mix(in srgb, 前景色 N%, transparent)`）、无边框、`inlineRadius` 圆角、`padding: 0.1em 0.35em`、`box-decoration-break: clone`。表格里成排出现时不能像一排按钮。
+- Markdown 表格（紧凑、舒展）：去掉原生的表头底色和隔行底色（原生取 `surface2` / `surface0` / `surface1`，见 `APP/components/markdown/styles.ts:89`），去掉竖线和外框，只留行之间的横向细线（颜色同全局细边）。表格元素在 DOM 上带 `data-paseo-markdown-tag`（`table`、`tr`、`th`、`td`，见 `APP/assistant-selection-copy/content.web.ts:35`），实现时先在 DOM 里确认选择器能命中。
 - 笔记式 Markdown 排版（`markdown=notes`）：标题、引用块、表格、代码块、行内代码按 design.md「Blue Topaz 排版」，颜色按 `data-polish-scheme` 分亮暗。
 - 文件链接小标签：回复正文内的 `a`，`href` 以 `file:` 开头，或非空、不以空白（空格、Tab、换行、不换行空格）/ `#` / `/prompts:`（Codex 自定义提示词命令）开头、不含 `?`、不是常见非文件协议（`http:`、`https:`、`mailto:`、`tel:`、`sms:`、`geo:`、`data:`、`javascript:`）且不含 `://`（属性值比较均不区分大小写），覆盖 `file:` 链接、显式 Markdown 相对/绝对路径和 Paseo 识别出的路径。`/` 开头的 `href` 额外要求含 `.`，或含冒号后紧跟数字的行号（如 `:5`）。样式为透明底 + 1px 前景色 18% 细边框 + 左侧文件图标，不动文字色（保持原链接对比度）；内部 `code` 去掉自己的底色、边框与内边距。http(s)、mailto、forge 引用（`#N` 或解析后的 https URL）不加标签。
 - 工具组行 `tool-call-group` 和单条行 `tool-call-badge`：改成 Claude 式灰字行，hover 变亮，保留原生 shimmer。两者必须同时改。组行去掉左侧 22px 图标位、末尾补 `›`；单条行保留原生图标位（失败时的红色警告图标在那里，宿主没有稳定的失败标记可供区分）。文字颜色用正文色降透明度（暗色约 55%，亮色约 60%），见 design.md「工作行的字号与颜色」；不改字号（原生已是 14px）。改颜色不能加 `!important` 压掉运行中 shimmer 的透明填充。
@@ -53,7 +52,7 @@
 ## 当前实现模块
 
 - `client/appearance/themes.ts`：常驻注册 深墨、暖纸、炭灰、素白（全部 14 个色槽显式给出，通过 Paseo 对比度下限校验）。
-- `client/appearance/css-layer.ts`：桌面/网页 `<style id="polish-css">` 修饰层与 `<html data-polish-scheme="dark|light">` 自动检测；`cssLayer=false` 或卸载时完整清理。T3 / Claude 输出细线表格，Blue Topaz 输出 `blueTopazMarkdown()` 那套标题、引用块、表格、代码排版。
+- `client/appearance/css-layer.ts`：桌面/网页 `<style id="polish-css">` 修饰层与 `<html data-polish-scheme="dark|light">` 自动检测；`cssLayer=false` 或卸载时完整清理。紧凑和舒展使用细线表格，笔记使用 `blueTopazMarkdown()` 的标题、引用块、表格和代码排版。
 - `client/look/colors.ts`：颜色解析与 `workRowColors(theme)`（工作行文字、细线、hover 底色），CSS 层和插件自绘行共用。
 - `client/appearance/index.ts`：`installAppearance(client)` 统一组装并订阅偏好变更。
 
@@ -65,7 +64,7 @@
 
 - `npm run typecheck` 通过。
 - 本机安装：`paseo plugin install <插件绝对路径>`，改动后 `paseo plugin reload polish`。
-- Mac 桌面截图对比改前改后：T3 / Claude / Blue Topaz 三套骨架 × 亮 / 暗共 6 组，每组包含输入框、用户气泡、回复（带标题、引用块、表格、代码块、行内代码）、工具组行（运行中和完成）、单条工具行、折叠轮次摘要；工作行和 Claude Code、Codex 截图并排比较。
+- Mac 桌面截图对比改前改后：紧凑 / 舒展 / 笔记三套排版 × 亮 / 暗共 6 组，每组包含输入框、用户气泡、回复（带标题、引用块、表格、代码块、行内代码）、工具组行（运行中和完成）、单条工具行、折叠轮次摘要；工作行和 Claude Code、Codex 截图并排比较。
 - `cssLayer` 关闭后界面和原生完全一致。
 - 原生功能不受影响：rewind、Fork、粘贴图片（实际粘一张图发送，用户卡片里正常显示）、Ctrl+F、工具分组、折叠轮次。
 - iOS：能选到四套配色，不报错，CSS 层不生效。

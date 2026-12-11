@@ -5,12 +5,14 @@ import { useEffect, useSyncExternalStore } from "react";
 
 type Api = ReturnType<typeof getPaseoClient>;
 export type Descriptor = Awaited<ReturnType<Api["workspaces"]["list"]>>["entries"][number];
+type ProjectDescriptor = Awaited<ReturnType<Api["projects"]["list"]>>["projects"][number];
 
 const PAGE = 200;
 const RETRY_DELAYS_MS = [1_000, 2_000, 5_000, 10_000, 30_000];
 
 interface HostState {
   workspaces: Map<string, Descriptor>;
+  projects: Map<string, ProjectDescriptor>;
   loaded: boolean;
   stop: () => void;
 }
@@ -42,7 +44,7 @@ export function createDescriptorStore(connect: (hostId: string) => Api = getPase
       hostId,
       setTimeout(() => {
         retries.delete(hostId);
-        if (!disposed && desired.has(hostId) && !hosts.has(hostId)) watch(hostId);
+        if (!disposed && desired.has(hostId) && !hosts.has(hostId)) watch(hostId, state.projects);
       }, RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)]),
     );
   }
@@ -59,8 +61,8 @@ export function createDescriptorStore(connect: (hostId: string) => Api = getPase
     }
   }
 
-  function watch(hostId: string) {
-    const state: HostState = { workspaces: new Map(), loaded: false, stop: () => {} };
+  function watch(hostId: string, projects = new Map<string, ProjectDescriptor>()) {
+    const state: HostState = { workspaces: new Map(), projects, loaded: false, stop: () => {} };
     hosts.set(hostId, state);
     let api: Api;
     try {
@@ -94,8 +96,45 @@ export function createDescriptorStore(connect: (hostId: string) => Api = getPase
           // A dropped subscription, such as after the app switches connections, is opened again.
           error: () => lose(hostId, state),
         });
+        // 项目目录独立于工作区；先接更新，避免首次读取覆盖期间收到的变更。
+        let pending: Map<string, ProjectDescriptor | null> | null = null;
+        const unobserveProjects = api.projects.subscribe((update) => {
+          if (!current(hostId, state)) return;
+          const id = update.kind === "upsert" ? update.project.projectId : update.projectId;
+          const project = update.kind === "upsert" ? update.project : null;
+          pending?.set(id, project);
+          if (project) state.projects.set(id, project);
+          else state.projects.delete(id);
+          notify();
+        });
+        let attempt = 0;
+        let retry: ReturnType<typeof setTimeout> | undefined;
+        async function loadProjects() {
+          const updates = new Map<string, ProjectDescriptor | null>();
+          pending = updates;
+          try {
+            const { projects } = await api.projects.list();
+            if (!current(hostId, state)) return;
+            const catalog = new Map(projects.map((project) => [project.projectId, project]));
+            for (const [id, project] of updates) {
+              if (project) catalog.set(id, project);
+              else catalog.delete(id);
+            }
+            state.projects = catalog;
+            notify();
+          } catch {
+            if (current(hostId, state)) {
+              retry = setTimeout(loadProjects, RETRY_DELAYS_MS[Math.min(attempt++, RETRY_DELAYS_MS.length - 1)]);
+            }
+          } finally {
+            pending = null;
+          }
+        }
+        void loadProjects();
         state.stop = () => {
+          clearTimeout(retry);
           unobserve();
+          unobserveProjects();
           void result.subscription.release();
         };
       },
@@ -129,6 +168,9 @@ export function createDescriptorStore(connect: (hostId: string) => Api = getPase
       const out: { hostId: string; workspace: Descriptor }[] = [];
       for (const [hostId, state] of hosts) for (const workspace of state.workspaces.values()) out.push({ hostId, workspace });
       return out;
+    },
+    projects(): { hostId: string; project: ProjectDescriptor }[] {
+      return [...hosts].flatMap(([hostId, state]) => [...state.projects.values()].map((project) => ({ hostId, project })));
     },
     loaded: (hostId: string) => hosts.get(hostId)?.loaded ?? false,
     subscribe(listener: () => void) {

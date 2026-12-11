@@ -1,9 +1,13 @@
-// Filters workspaces and arranges them in a tree whose every level is sorted by most recent activity.
+// Filters workspaces and projects and arranges them in sidebar groups.
 import type { Hidden, Preset } from "./settings";
 
 export const statuses = ["needs_input", "failed", "running", "attention", "done"] as const;
 export type Status = (typeof statuses)[number];
 export type Level = "category" | "host" | "project";
+type GroupMembership = Pick<Item, "hostId" | "projectKey" | "categoryId">;
+export type EmptyProject = GroupMembership & { projectId: string };
+
+export type ProjectTarget = Pick<Item, "hostId" | "projectId">;
 
 export const UNCATEGORIZED = "__none__";
 
@@ -59,7 +63,7 @@ export function latestTime(...values: (string | null | undefined)[]): number {
 // ---- Filtering ----
 
 // 隐藏了任一维度上的值，工作区就不显示。
-function predicate(hidden: Hidden, skip?: keyof Hidden): (item: Item) => boolean {
+function predicate(hidden: Hidden, skip?: keyof Hidden): (item: GroupMembership) => boolean {
   const categories = skip === "categories" ? null : new Set(hidden.categories);
   const hosts = skip === "hosts" ? null : new Set(hidden.hosts);
   const projects = skip === "projects" ? null : new Set(hidden.projects);
@@ -67,7 +71,7 @@ function predicate(hidden: Hidden, skip?: keyof Hidden): (item: Item) => boolean
     !categories?.has(item.categoryId) && !hosts?.has(item.hostId) && !projects?.has(item.projectKey);
 }
 
-export function applyFilters(items: readonly Item[], hidden: Hidden): Item[] {
+export function applyFilters<T extends GroupMembership>(items: readonly T[], hidden: Hidden): T[] {
   return items.filter(predicate(hidden));
 }
 
@@ -108,6 +112,8 @@ export interface GroupNode {
   // The most urgent status among its workspaces.
   status: Status | null;
   children: TreeNode[];
+  // 当前行过滤后保留的实际项目，包括没有工作区的项目。
+  targets?: readonly ProjectTarget[];
 }
 
 export interface ItemNode {
@@ -118,7 +124,7 @@ export interface ItemNode {
 
 export type TreeNode = GroupNode | ItemNode;
 
-function valueAt(item: Item, level: Level): string {
+function valueAt(item: GroupMembership, level: Level): string {
   return level === "category" ? item.categoryId : level === "host" ? item.hostId : item.projectKey;
 }
 
@@ -126,35 +132,62 @@ export function compareItems(a: Item, b: Item): number {
   return Number(b.pinned) - Number(a.pinned) || b.time - a.time || a.title.localeCompare(b.title);
 }
 
-export function buildTree(
-  items: readonly Item[],
-  levels: readonly Level[],
-  parentId = "",
-  depth = 0,
-  parentScope: Partial<Record<Level, string>> = {},
-): TreeNode[] {
-  if (levels.length === 0) return [...items].sort(compareItems).map((item) => ({ kind: "item", item, depth }));
-  const [level, ...rest] = levels;
-  const buckets = new Map<string, Item[]>();
-  for (const item of items) {
-    const value = valueAt(item, level);
-    const bucket = buckets.get(value);
-    if (bucket) bucket.push(item);
-    else buckets.set(value, [item]);
-  }
-  const groups: GroupNode[] = [];
-  for (const [value, members] of buckets) {
-    const id = `${parentId}/${level}:${value}`;
-    let time = 0;
-    let status: Status | null = null;
-    for (const member of members) {
-      if (member.time > time) time = member.time;
-      status = moreUrgent(status, member.status);
+interface TreeOptions {
+  emptyProjects?: readonly EmptyProject[];
+  offlineHosts?: readonly string[];
+  groupOrder?: Partial<Record<"host" | "category", readonly string[]>>;
+}
+
+export function buildTree(items: readonly Item[], levels: readonly Level[], options: TreeOptions = {}): TreeNode[] {
+  const rank = (order: readonly string[] = []) => new Map(order.map((value, index) => [value, index]));
+  const fixed = { host: rank(options.groupOrder?.host), category: rank(options.groupOrder?.category) };
+  function build(
+    workspaces: readonly Item[],
+    projects: readonly EmptyProject[],
+    depth: number,
+    parentId: string,
+    parentScope: Partial<Record<Level, string>>,
+  ): TreeNode[] {
+    const level = levels[depth];
+    if (!level) return [...workspaces].sort(compareItems).map((item) => ({ kind: "item", item, depth }));
+
+    const buckets = new Map<string, { items: Item[]; projects: EmptyProject[] }>();
+    const bucket = (value: string) => {
+      let result = buckets.get(value);
+      if (!result) buckets.set(value, result = { items: [], projects: [] });
+      return result;
+    };
+    for (const item of workspaces) bucket(valueAt(item, level)).items.push(item);
+    for (const project of projects) bucket(valueAt(project, level)).projects.push(project);
+    if (level === "host" && depth === 0) for (const hostId of options.offlineHosts ?? []) bucket(hostId);
+
+    const groups: GroupNode[] = [];
+    for (const [value, members] of buckets) {
+      const id = `${parentId}/${level}:${value}`;
+      let time = 0;
+      let status: Status | null = null;
+      for (const member of members.items) {
+        if (member.time > time) time = member.time;
+        status = moreUrgent(status, member.status);
+      }
+      const scope = { ...parentScope, [level]: value };
+      const targets = new Map<string, ProjectTarget>();
+      if (level === "project") {
+        const add = ({ hostId, projectId }: ProjectTarget) => targets.set(JSON.stringify([hostId, projectId]), { hostId, projectId });
+        members.items.forEach(add);
+        members.projects.forEach(add);
+      }
+      groups.push({
+        kind: "group", level, value, id, scope, depth, time, count: members.items.length, status,
+        children: build(members.items, members.projects, depth + 1, id, scope),
+        ...(level === "project" ? { targets: [...targets.values()] } : {}),
+      });
     }
-    const scope = { ...parentScope, [level]: value };
-    groups.push({ kind: "group", level, value, id, scope, depth, time, count: members.length, status, children: buildTree(members, rest, id, depth + 1, scope) });
+    if (level === "project") return groups.sort((a, b) => b.time - a.time || a.value.localeCompare(b.value));
+    const order = fixed[level];
+    return groups.sort((a, b) => (order.get(a.value) ?? order.size) - (order.get(b.value) ?? order.size) || a.value.localeCompare(b.value));
   }
-  return groups.sort((a, b) => b.time - a.time || a.value.localeCompare(b.value));
+  return build(items, levels.includes("project") ? options.emptyProjects ?? [] : [], 0, "", {});
 }
 
 // IDs of the groups that hold the workspace with this key, at any depth.

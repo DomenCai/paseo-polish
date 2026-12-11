@@ -22,6 +22,7 @@ export interface SectionsInput {
   hidden: Hidden;
   /** 树形的分组层级，见 presetLevels。 */
   levels: readonly Level[];
+  treeOptions?: Parameters<typeof buildTree>[2];
   now: number;
   recent: { window: RecentWindow; limit: number };
 }
@@ -37,7 +38,7 @@ export interface Sections {
   tree: TreeNode[];
 }
 
-export function sidebarSections({ items, hidden, levels, now, recent }: SectionsInput): Sections {
+export function sidebarSections({ items, hidden, levels, treeOptions, now, recent }: SectionsInput): Sections {
   const visible = applyFilters(items, hidden);
   const pinned = items.filter((item) => item.pinned).sort(newestFirst);
   let inWindow: Item[] = [];
@@ -49,6 +50,10 @@ export function sidebarSections({ items, hidden, levels, now, recent }: Sections
     pinned,
     recent: inWindow.slice(0, recent.limit),
     recentTotal: inWindow.length,
-    tree: buildTree(visible, levels),
+    tree: buildTree(visible, levels, {
+      ...treeOptions,
+      emptyProjects: applyFilters(treeOptions?.emptyProjects ?? [], hidden),
+      offlineHosts: hidden.categories.length || hidden.projects.length ? [] : treeOptions?.offlineHosts?.filter((id) => !hidden.hosts.includes(id)),
+    }),
   };
 }

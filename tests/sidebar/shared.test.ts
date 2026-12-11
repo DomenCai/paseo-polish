@@ -138,6 +138,65 @@ describe("assemble", () => {
     expect(items.find((item) => item.key === "h1:b")!.worktree).toBe(true);
   });
   const emptyLibrary = { categories: [], manual: {}, rules: [] };
+  it("keeps an empty checkout on a second machine without adding a workspace or exposing Remote Hand internals", () => {
+    const open = raw("a");
+    const api = {
+      projectId: "p",
+      projectDisplayName: "api",
+      projectRootPath: "/home/ada/api",
+      projectKind: "git" as const,
+      projectKey: "remote:github.com/acme/api",
+    };
+    const { items, projects, emptyProjects } = assemble(
+      [{ hostId: "h1", workspace: open }], hosts, emptyLibrary, new Set(),
+      [
+        { hostId: "h1", project: api },
+        { hostId: "h2", project: api },
+        { hostId: "h2", project: { ...api, projectId: "mirror", projectRootPath: "/home/.paseo/plugin-data/remote-hand/mirrors/device/api/session" } },
+      ],
+    );
+    expect([...projects.keys()]).toEqual(["git:github.com/acme/api"]);
+    expect(items.map(({ key }) => key)).toEqual(["h1:a"]);
+    expect(emptyProjects).toEqual([{ hostId: "h2", projectId: "p", projectKey: "git:github.com/acme/api", categoryId: UNCATEGORIZED }]);
+  });
+  it.each(["github.com", "ssh.github.com:443"])("keeps the key and manual category after a subdirectory gains a workspace (%s)", (host) => {
+    const key = "git:github.com/acme/api";
+    const project = {
+      projectId: "package-app", projectKey: `remote:${host}/acme/api#subdir:packages/app`, projectKind: "git" as const,
+      projectDisplayName: "app", projectRootPath: "/code/api/packages/app",
+    };
+    const lib = { ...emptyLibrary, categories: [{ id: "mine", name: "Mine", emoji: "", color: "gray" as const }], manual: { [key]: "mine" } };
+    const catalog = [{ hostId: "h1", project }];
+    const before = assemble([], hosts, lib, new Set(), catalog);
+    const after = assemble([{ hostId: "h1", workspace: raw("w", {
+      ...project, gitRuntime: { remoteUrl: `ssh://git@${host}/Acme/api.git` },
+    }) }], hosts, lib, new Set(), catalog);
+    expect(before.emptyProjects).toEqual([{ hostId: "h1", projectId: project.projectId, projectKey: key, categoryId: "mine" }]);
+    expect(after.emptyProjects).toEqual([]);
+    expect(after.items).toMatchObject([{ projectId: project.projectId, projectKey: key, categoryId: "mine" }]);
+  });
+
+  it.each([["host", "linux"], ["path", "/home/ada"]] as const)("only uses an empty checkout for %s rules when the entire group is empty", (kind, pattern) => {
+    const workspaces = [{ hostId: "h1", workspace: raw("w") }];
+    const catalog = [{ hostId: "h2", project: {
+      projectId: "other", projectDisplayName: "aaa", projectRootPath: "/home/ada/aaa", projectKind: "git" as const,
+      projectKey: "remote:github.com/acme/api",
+    } }];
+    const lib = {
+      categories: [{ id: "private", name: "Private", emoji: "", color: "gray" as const }], manual: {},
+      rules: [{ id: "r", kind, pattern, categoryId: "private" }],
+    };
+    const active = assemble(workspaces, hosts, lib);
+    const shown = assemble(workspaces, hosts, lib, new Set(), catalog);
+    const onlyEmpty = assemble([], hosts, lib, new Set(), catalog);
+    expect(shown.items).toEqual(active.items);
+    const [project] = shown.projects.values();
+    expect(project.facts).toEqual([...active.projects.values()][0].facts);
+    expect(project.hosts).toEqual([...hosts.values()]);
+    expect(shown.emptyProjects).toMatchObject([{ hostId: "h2", categoryId: UNCATEGORIZED }]);
+    expect([...onlyEmpty.projects.values()]).toMatchObject([{ name: "aaa", classification: { categoryId: "private" } }]);
+  });
+
   const missingRemote = raw("old-worktree", {
     workspaceKind: "worktree", projectRootPath: "/wt/old", gitRuntime: null,
     project: { checkout: { mainRepoRoot: "/src/HiHobby" } },
@@ -218,14 +277,17 @@ describe("tree", () => {
     item("h2:c", { projectKey: "p1", time: 200, status: "running" }),
     item("h2:d", { projectKey: "p1", time: 50, pinned: true }),
   ];
-  it("sorts every level by its newest workspace", () => {
-    const tree = buildTree(items, ["host", "project"]);
-    expect(tree.map((node) => node.kind === "group" && node.value)).toEqual(["h1", "h2"]);
-    const h1 = tree[0];
+  it("keeps machines in their configured order even as their projects reorder by activity", () => {
+    const options = { groupOrder: { host: ["h2", "h1"] } };
+    const tree = buildTree(items, ["host", "project"], options);
+    expect(tree.map((node) => node.kind === "group" && node.value)).toEqual(["h2", "h1"]);
+    const h1 = tree[1];
     if (h1.kind !== "group") throw new Error();
     expect(h1.children.map((node) => node.kind === "group" && node.value)).toEqual(["p2", "p1"]);
     expect(h1.status).toBe("needs_input");
     expect(h1.count).toBe(2);
+    const reordered = buildTree(items.map((entry) => entry.key === "h1:a" ? { ...entry, time: 400 } : entry), ["host", "project"], options);
+    expect(reordered).toMatchObject([{ value: "h2" }, { value: "h1", children: [{ value: "p1" }, { value: "p2" }] }]);
   });
   it("puts pinned workspaces first in their parent", () => {
     const tree = buildTree(items, ["host"]);
@@ -266,6 +328,7 @@ describe("settings", () => {
     expect(library.schema.parse({})).toEqual({ categories: [], rules: [], manual: {} });
     expect(view.schema.parse({})).toEqual({
       preset: "host-project",
+      showAllProjects: false,
       hidden: { categories: [], hosts: [], projects: [] },
       collapsed: [],
       collapsedBlocks: [],

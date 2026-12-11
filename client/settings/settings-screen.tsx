@@ -26,7 +26,7 @@ import { CategorySettings } from "../sidebar/category-settings";
 import type { DescriptorStore } from "../sidebar/descriptors";
 import { AccentSwatches } from "./accent-swatches";
 
-// 选项命名见 docs/design.md「设置项」：界面上不出现 T3 / Claude / Codex / Blue Topaz 这些产品名。
+// 界面用自己的选项名称，见 docs/design.md「设置项」。
 
 const RECENT_LIMITS = [3, 5, 8, 10, 15, 20];
 

@@ -38,7 +38,7 @@ export interface StyleTokens {
 export const DETAIL_MAX_HEIGHT = 480;
 
 /**
- * 三套预设，取材自 T3 Code（紧凑）、Claude app（舒展）、Obsidian 主题 Blue Topaz（笔记）。
+ * 三套排版预设：紧凑、舒展、笔记。
  * 初始值来自 docs/design.md「排版风格」一节。
  */
 export const STYLE_PRESETS: Record<Exclude<Preferences["style"], "custom">, StyleOptions> = {

@@ -61,6 +61,7 @@ export const view = defineSettings({
   version: 1,
   schema: z.object({
     preset: z.enum(presets).catch("host-project").default("host-project"),
+    showAllProjects: z.boolean().default(false),
     hidden: hiddenSchema.prefault({}),
     // 树形里折叠的分组 ID。
     collapsed: z.array(z.string()).max(2000).default([]),

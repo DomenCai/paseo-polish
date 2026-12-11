@@ -10,7 +10,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type React
 import { Animated, Easing, Platform, Pressable, Text, View, type GestureResponderEvent } from "react-native";
 import type { SidebarPreferences } from "../../shared/preferences";
 import type { Block } from "../../shared/sidebar/settings";
-import type { GroupNode, Item, Status } from "../../shared/sidebar/tree";
+import type { GroupNode, Item, ProjectTarget, Status } from "../../shared/sidebar/tree";
 import { tileColors, type SidebarColors } from "../look/colors";
 import { messages } from "../i18n";
 import { measureAnchor, type PressState, type Rect } from "./floating-menu";
@@ -106,7 +106,7 @@ function ProjectTile({ tile, colors }: { tile: Tile; colors: SidebarColors }) {
 
 const stop = (event: GestureResponderEvent) => event.stopPropagation();
 
-// 行尾：宽屏上三点按钮叠在时间 / 计数上，hover 时互换（只改透明度，不改几何）；窄屏两者并排、三点常显。
+// 行尾：宽屏上操作按钮叠在时间 / 计数上，hover 时互换；窄屏并排显示。
 function Trailing({
   compact,
   revealed,
@@ -114,6 +114,7 @@ function Trailing({
   colors,
   kebab,
   onMenu,
+  add,
   children,
 }: {
   compact: boolean;
@@ -122,22 +123,20 @@ function Trailing({
   colors: SidebarColors;
   kebab: RefObject<View | null>;
   onMenu: () => void;
+  add?: { label: string; onPress: () => void };
   children: ReactNode;
 }) {
   const visible = compact || revealed;
-  const button = (
+  const button = (icon: string, label: string, onPress: () => void, ref?: RefObject<View | null>) => (
     <Pressable
-      ref={kebab}
+      ref={ref}
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityElementsHidden={!visible}
-      importantForAccessibility={visible ? "auto" : "no-hide-descendants"}
-      pointerEvents={visible ? "auto" : "none"}
-      hitSlop={compact ? { top: 8, bottom: 8, left: 6, right: 6 } : 4}
+      hitSlop={compact ? { top: 8, bottom: 8 } : 0}
       onPressIn={stop}
       onPress={(event) => {
         event.stopPropagation();
-        onMenu();
+        onPress();
       }}
       style={(state) => ({
         width: compact ? 28 : 22,
@@ -145,25 +144,39 @@ function Trailing({
         borderRadius: 6,
         alignItems: "center",
         justifyContent: "center",
-        opacity: visible ? 1 : 0,
         backgroundColor: (state as PressState).hovered || state.pressed ? colors.hoverFill : undefined,
-        ...(compact ? { marginVertical: -4 } : { position: "absolute", right: -4, top: -1 }),
       })}
     >
-      <Icon name="EllipsisVertical" size={compact ? 16 : 14} color={colors.meta} />
+      <Icon name={icon} size={compact ? 16 : 14} color={colors.meta} />
     </Pressable>
+  );
+  const buttons = (
+    <View
+      accessibilityElementsHidden={!visible}
+      importantForAccessibility={visible ? "auto" : "no-hide-descendants"}
+      pointerEvents={visible ? "auto" : "none"}
+      style={{
+        flexDirection: "row",
+        gap: 2,
+        opacity: visible ? 1 : 0,
+        ...(compact ? { marginVertical: -4 } : { position: "absolute", right: -4, top: -1 }),
+      }}
+    >
+      {add ? button("Plus", add.label, add.onPress) : null}
+      {button("EllipsisVertical", label, onMenu, kebab)}
+    </View>
   );
   if (compact)
     return (
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         {children}
-        {button}
+        {buttons}
       </View>
     );
   return (
-    <View style={{ position: "relative", minWidth: 18, height: 20, alignItems: "flex-end", justifyContent: "center" }}>
+    <View style={{ position: "relative", minWidth: add ? 42 : 18, height: 20, alignItems: "flex-end", justifyContent: "center" }}>
       <View style={{ opacity: revealed ? 0 : 1 }}>{children}</View>
-      {button}
+      {buttons}
     </View>
   );
 }
@@ -270,6 +283,7 @@ export const GroupRow = memo(function GroupRow({
   statusIcons,
   onToggle,
   onMenu,
+  onAdd,
 }: {
   node: GroupNode;
   label: GroupLabel;
@@ -285,14 +299,21 @@ export const GroupRow = memo(function GroupRow({
   statusIcons: readonly Status[];
   onToggle: (id: string) => void;
   // 只有项目分组有菜单。
-  onMenu?: (node: GroupNode, anchor: Rect) => void;
+  onMenu?: (node: GroupNode, anchor: Rect, createOnly?: boolean) => void;
+  onAdd?: (target: ProjectTarget) => void;
 }) {
   const { t } = useTranslation(messages);
   const [hovered, setHovered] = useState(false);
   const kebab = useRef<View>(null);
   // 展开时组内的行各自带状态图标，只在折叠时汇总成一个小圆点。
   const status = collapsed && node.status && statusIcons.includes(node.status) ? node.status : null;
-  const empty = node.count === 0;
+  const empty = node.children.length === 0;
+  const targets = node.targets;
+  const add = onAdd && targets?.length ? () => {
+    if (targets.length === 1) onAdd(targets[0]);
+    else if (onMenu) measureAnchor(kebab.current, (rect) => onMenu(node, rect, true));
+  } : undefined;
+  const canCreate = empty && !!add;
   const marked = holdsActive && collapsed;
   const openMenu = onMenu ? () => measureAnchor(kebab.current, (rect) => onMenu(node, rect)) : undefined;
   const summary = (
@@ -307,15 +328,15 @@ export const GroupRow = memo(function GroupRow({
         accessibilityRole="button"
         accessibilityLabel={
           empty
-            ? t("sidebar.row.emptyGroup", { title: label.title })
+            ? t(canCreate ? "sidebar.row.newWorkspace" : openMenu ? "sidebar.row.actions" : "sidebar.row.emptyGroup", { title: label.title })
             : t("sidebar.row.group", {
                 action: t(collapsed ? "sidebar.expand" : "sidebar.collapse"),
                 title: label.title,
                 count: node.count,
               }) + (marked ? t("sidebar.row.holdsActive") : "")
         }
-        disabled={empty}
-        onPress={() => onToggle(node.id)}
+        disabled={empty && !openMenu && !canCreate}
+        onPress={empty ? add ?? openMenu : () => onToggle(node.id)}
         onLongPress={openMenu}
         style={{
           minHeight: compact ? 44 : 30,
@@ -348,8 +369,12 @@ export const GroupRow = memo(function GroupRow({
         {label.offline ? <Text style={{ color: colors.faint, fontSize: 11 }}>{t("sidebar.view.offline")}</Text> : null}
         {status ? <Dot color={statusColor(status, theme)} size={STATUS_DOT} /> : null}
         <View style={{ flex: 1 }} />
-        {empty ? null : openMenu ? (
-          <Trailing compact={compact} revealed={hovered || menuOpen} label={t("sidebar.row.actions", { title: label.title })} colors={colors} kebab={kebab} onMenu={openMenu}>
+        {openMenu ? (
+          <Trailing
+            compact={compact} revealed={hovered || menuOpen} label={t("sidebar.row.actions", { title: label.title })}
+            colors={colors} kebab={kebab} onMenu={openMenu}
+            add={add ? { label: t("sidebar.row.newWorkspace", { title: label.title }), onPress: add } : undefined}
+          >
             {summary}
           </Trailing>
         ) : (

@@ -1,6 +1,6 @@
 # Polish
 
-Paseo 插件：按 T3 Code、Claude app 或 Obsidian Blue Topaz 的风格重做界面，并按 Claude / Codex desktop app 的方式折叠聊天里的工作过程。只做界面与交互，不加其他功能。
+Polish 是一个 Paseo 插件，提供可切换的配色和排版、分组侧边栏，以及聊天里的工作过程折叠。
 
 ## 安装
 

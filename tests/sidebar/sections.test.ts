@@ -67,6 +67,41 @@ describe("sidebar sections", () => {
     expect(result.recentTotal).toBe(7);
     expect(sections(many, { recent: { window: "24h", limit: Number.POSITIVE_INFINITY } }).recent).toHaveLength(7);
   });
+
+  it("合并项目只收集该行可见目标，保留同机器的不同项目和空项目", () => {
+    const items = [item("a:one"), item("a:two"), item("a:three", { projectId: "fork" }), item("hidden:four")];
+    const opts = {
+      levels: ["project"] as const,
+      hidden: { ...noneHidden, hosts: ["hidden"] },
+      treeOptions: { emptyProjects: ["b", "hidden"].map((hostId) => ({
+        hostId, projectId: "empty", projectKey: items[0].projectKey, categoryId: items[0].categoryId,
+      })) },
+    };
+    const a = [{ hostId: "a", projectId: "p" }, { hostId: "a", projectId: "fork" }];
+    const b = [{ hostId: "b", projectId: "empty" }];
+    expect(sections(items, opts).tree).toMatchObject([{ count: 3, targets: [...a, ...b] }]);
+    expect(sections(items, { ...opts, levels: ["host", "project"] }).tree).toMatchObject([
+      { value: "a", children: [{ targets: a }] }, { value: "b", children: [{ targets: b }] },
+    ]);
+  });
+
+  it("shows an empty project under its configured category and respects the project and machine filters", () => {
+    const blank = { hostId: "h1", projectId: "new", projectKey: "empty", categoryId: "work" };
+    const opts = {
+      levels: ["category", "project"] as const,
+      treeOptions: { emptyProjects: [blank], groupOrder: { category: ["work", "personal"] } },
+    };
+    const active = item("h2:active", { projectKey: "ongoing", categoryId: "personal", time: now });
+    const shown = sections([active], opts);
+    expect(shown.tree).toMatchObject([
+      { value: "work", count: 0, children: [{ value: "empty", count: 0, targets: [{ hostId: "h1", projectId: "new" }] }] },
+      { value: "personal", children: [{ value: "ongoing", count: 1 }] },
+    ]);
+    expect(keys(shown.recent)).toEqual(["h2:active"]);
+    expect(sections([active], { ...opts, hidden: { ...noneHidden, hosts: ["h1"] } }).tree).toMatchObject([{ value: "personal" }]);
+    expect(sections([active], { ...opts, hidden: { ...noneHidden, projects: ["empty"] } }).tree).toMatchObject([{ value: "personal" }]);
+    expect(sections([active], { ...opts, levels: ["host"] }).tree).toMatchObject([{ value: "h2" }]);
+  });
 });
 
 describe("hidden filters", () => {

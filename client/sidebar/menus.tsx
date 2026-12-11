@@ -1,12 +1,13 @@
 // 侧边栏的三个悬浮菜单：顶部显示菜单、工作区菜单、项目分组菜单（design.md 2026-12-04 第 5、6、14 条）。
 // 项目分类选择器作为工作区菜单和分组菜单的二级。
 import type { PluginTheme } from "@getpaseo/plugin";
-import { getPaseoClient, useTranslation, type PluginSidebarViewProps } from "@getpaseo/plugin/client";
+import { getPaseoClient, useTranslation } from "@getpaseo/plugin/client";
 import { copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useMemo, useState } from "react";
 import type { ProjectInfo } from "../../shared/sidebar/assemble";
+import { projectDeleteCommand } from "../../shared/sidebar/project-actions";
 import { presets, type Hidden, type ViewSettings } from "../../shared/sidebar/settings";
-import { filterCounts, UNCATEGORIZED, type GroupNode, type Item } from "../../shared/sidebar/tree";
+import { filterCounts, presetLevels, UNCATEGORIZED, type GroupNode, type Item, type ProjectTarget } from "../../shared/sidebar/tree";
 import { messages, type Translate } from "../i18n";
 import { FloatingMenu, type MenuEntry, type Rect, type RootEntry } from "./floating-menu";
 import type { Atlas } from "./use-atlas";
@@ -133,28 +134,57 @@ export function WorkspaceMenu({ item, onOpen, ...base }: MenuBase & { item: Item
   return <FloatingMenu {...base} label={t("sidebar.row.actions", { title: item.title })} entries={entries} />;
 }
 
-// 项目分组：在这个项目里新建工作区、设置分类。
+// 合并的项目分组必须先选实际主机及项目，不能把 Polish 的分组键当成项目 ID。
 export function GroupMenu({
   node,
-  title,
-  openProject,
+  createOnly,
+  onCreate,
+  onDeleteCommandCopied,
   ...base
-}: MenuBase & { node: GroupNode; title: string; openProject: PluginSidebarViewProps["navigation"]["openProject"] }) {
+}: MenuBase & {
+  node: GroupNode;
+  createOnly?: boolean;
+  onCreate: (target: ProjectTarget) => void;
+  onDeleteCommandCopied: (target: ProjectTarget & { projectName: string; hostLabel: string }) => void;
+}) {
   const { t } = useTranslation(messages);
+  const toast = useToast();
   const category = useCategorySubmenu(base.atlas, node.value, t("sidebar.menu.setGroupCategory"), base.openSettings);
+  const title = base.atlas.projects.get(node.value)?.name ?? node.value;
   const entries: RootEntry[] = [];
-  // 按机器分组时在这台机器上新建，否则在这个项目最近用过的机器上。
-  const host = node.scope.host;
-  let target: Item | undefined;
-  for (const item of base.atlas.items) {
-    if (item.projectKey !== node.value || (host && item.hostId !== host)) continue;
-    if (!target || item.time > target.time) target = item;
+  const targets = node.targets ?? [];
+  const hostName = (hostId: string) => base.atlas.hostMap.get(hostId)?.label ?? hostId;
+  const hostLabel = (hostId: string) => {
+    const name = hostName(hostId);
+    return targets.some((p) => p.hostId !== hostId && hostName(p.hostId) === name) ? `${name} (${hostId})` : name;
+  };
+  const copyError = (error: unknown) =>
+    toast.error(t("sidebar.menu.failure", { action: t("sidebar.menu.copyFailed"), error: error instanceof Error ? error.message : String(error) }));
+  if (!node.scope.host || createOnly) {
+    for (const target of targets) entries.push({
+      type: "item", key: JSON.stringify([target.hostId, target.projectId]), icon: "Plus",
+      label: t("sidebar.menu.createOnHost", { host: hostLabel(target.hostId) }),
+      detail: targets.some((p) => p.hostId === target.hostId && p.projectId !== target.projectId) ? target.projectId : undefined,
+      onSelect: () => onCreate(target),
+    });
   }
-  const ref = target ? base.atlas.projectRefs.get(`${target.hostId}:${target.projectId}`) : undefined;
-  if (target && ref) {
-    entries.push({ type: "item", key: "new", icon: "Plus", label: t("sidebar.newWorkspaceOn", { host: target.hostLabel }), onSelect: () => openProject(ref) });
-  }
-  if (category) entries.push(category);
+  if (node.scope.host && !createOnly) {
+    const action = (key: string, label: string, icon: string, select: (target: ProjectTarget) => void, danger = false): RootEntry =>
+      targets.length === 1
+        ? { type: "item", key, label, icon, danger, onSelect: () => select(targets[0]) }
+        : { type: "submenu", key, label, icon, entries: targets.map((target) => ({
+          type: "item", key: target.projectId, label: target.projectId, danger, onSelect: () => select(target),
+        })) };
+    entries.push(action("copy-project-id", t("sidebar.menu.copyProjectId"), "Copy", (target) =>
+      void copyText(target.projectId).then(() => toast.show(t("sidebar.menu.projectIdCopied")), copyError)));
+    if (category) entries.push(category);
+    entries.push({ type: "separator", key: "separator" });
+    entries.push(action("delete-project", t("sidebar.menu.deleteProject"), "Trash2", (target) =>
+      void copyText(projectDeleteCommand(target.projectId)).then(
+        () => onDeleteCommandCopied({ ...target, projectName: title, hostLabel: hostLabel(target.hostId) }),
+        copyError,
+      ), true));
+  } else if (!createOnly && category) entries.push(category);
   return <FloatingMenu {...base} label={t("sidebar.row.actions", { title })} entries={entries} />;
 }
 
@@ -230,14 +260,8 @@ export function TopMenu({
   // 不同机器上可能有同名项目（没有共同 remote 的仓库按机器分开），同名的在行尾标出所在机器。
   const nameCounts = new Map<string, number>();
   for (const project of projects) nameCounts.set(project.name, (nameCounts.get(project.name) ?? 0) + 1);
-  const projectHosts = new Map<string, Set<string>>();
-  for (const item of atlas.items) {
-    const hosts = projectHosts.get(item.projectKey) ?? new Set<string>();
-    hosts.add(item.hostLabel);
-    projectHosts.set(item.projectKey, hosts);
-  }
-  const projectDetail = (key: string, name: string) =>
-    (nameCounts.get(name) ?? 0) > 1 ? [...(projectHosts.get(key) ?? [])].join(" / ") || undefined : undefined;
+  const projectDetail = (project: ProjectInfo) =>
+    (nameCounts.get(project.name) ?? 0) > 1 ? [...new Set(project.hosts.map((host) => host.label))].join(" / ") : undefined;
 
   const entries: RootEntry[] = [
     {
@@ -253,6 +277,15 @@ export function TopMenu({
         onSelect: () => updatePrefs((current) => ({ ...current, preset })),
       })),
     },
+  ];
+  if (presetLevels[prefs.preset].includes("project")) entries.push({
+    type: "item",
+    key: "show-all-projects",
+    label: t("sidebar.view.showAllProjects"),
+    checked: prefs.showAllProjects,
+    onSelect: () => updatePrefs((current) => ({ ...current, showAllProjects: !current.showAllProjects })),
+  });
+  entries.push(
     { type: "separator", key: "separator-filters" },
     categories,
     filter(
@@ -263,10 +296,10 @@ export function TopMenu({
     filter(
       "projects",
       t("sidebar.view.projects"),
-      projects.map((project) => ({ value: project.key, label: project.name, detail: projectDetail(project.key, project.name) })),
+      projects.map((project) => ({ value: project.key, label: project.name, detail: projectDetail(project) })),
     ),
     { type: "separator", key: "separator-settings" },
     { type: "item", key: "settings", label: t("sidebar.view.moreSettings"), onSelect: openSettings },
-  ];
+  );
   return <FloatingMenu {...base} label={t("sidebar.view.menu")} entries={entries} />;
 }

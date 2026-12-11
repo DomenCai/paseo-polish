@@ -44,7 +44,8 @@ export function parseRemote(url: string | null | undefined): RemoteParts | null 
 export function normalizeRemote(url: string | null | undefined, forgeHost?: string | null): string | null {
   const parts = parseRemote(url);
   if (!parts) return null;
-  const host = forgeHost?.trim().toLowerCase() || parts.host;
+  // GitHub 的公共 SSH 入口即使还没有 forgeWeb 信息，也应和 Web 入口用同一个键。
+  const host = forgeHost?.trim().toLowerCase() || (parts.host === "ssh.github.com" ? "github.com" : parts.host);
   return `${host}/${parts.path}`;
 }
 
@@ -69,4 +70,13 @@ export function remoteName(projectKey: string): string | null {
   if (!projectKey.startsWith("git:")) return null;
   const path = projectKey.slice(4);
   return path.slice(path.lastIndexOf("/") + 1) || null;
+}
+
+// 目录只提供 Paseo 的持久键，子目录仍按整个仓库的远端分组。
+export function catalogProjectKeyOf(input: Pick<ProjectIdentityInput, "hostId" | "isGit" | "projectRootPath">, paseoKey?: string): string {
+  const remote = paseoKey?.startsWith("remote:") ? paseoKey.slice("remote:".length).split("#subdir:", 1)[0] : null;
+  return projectKeyOf({
+    ...input,
+    remoteUrl: remote ? `https://${remote}` : null,
+  });
 }

@@ -5,13 +5,14 @@ import { Pressable, ScrollView, Text, View, type NativeScrollEvent, type NativeS
 import { DEFAULT_PREFERENCES, preferences } from "../../shared/preferences";
 import { sidebarSections } from "../../shared/sidebar/sections";
 import { view, type Block, type Category, type ViewSettings } from "../../shared/sidebar/settings";
-import { flatten, groupsHolding, presetLevels, type GroupNode, type Item, type TreeNode, type TreeRow } from "../../shared/sidebar/tree";
+import { flatten, groupsHolding, presetLevels, UNCATEGORIZED, type GroupNode, type Item, type ProjectTarget, type TreeNode, type TreeRow } from "../../shared/sidebar/tree";
 import { messages, type Translate } from "../i18n";
 import { sidebarColors, type SidebarColors } from "../look/colors";
 import type { DescriptorStore } from "./descriptors";
 import { measureAnchor, type PressState, type Rect } from "./floating-menu";
 import { CATEGORY_HEX, projectTile } from "./look";
 import { GroupMenu, TopMenu, WorkspaceMenu } from "./menus";
+import { ProjectDeleteDialog } from "./project-delete-dialog";
 import { BlockHeader, GroupRow, INDENT, QuietButton, WorkspaceRow, type GroupLabel } from "./rows";
 import { useAtlas, type Atlas } from "./use-atlas";
 
@@ -176,12 +177,12 @@ const GROUP_LIMIT = 5;
 type MenuState =
   | { kind: "top"; anchor: Rect }
   | { kind: "workspace"; item: Item; anchor: Rect }
-  | { kind: "group"; node: GroupNode; title: string; anchor: Rect };
+  | { kind: "group"; id: string; anchor: Rect; createOnly?: boolean };
 
 // 树里所有可折叠分组的 ID，包括折叠组内部的层级。
 function groupIds(nodes: readonly TreeNode[], out: string[] = []): string[] {
   for (const node of nodes) {
-    if (node.kind !== "group" || node.count === 0) continue;
+    if (node.kind !== "group" || node.children.length === 0) continue;
     out.push(node.id);
     groupIds(node.children, out);
   }
@@ -198,22 +199,31 @@ export function Sidebar({
 }: PluginSidebarViewProps & { store: DescriptorStore; openSettings: () => void }) {
   const { t } = useTranslation(messages);
   const compact = layout.compact;
-  const atlas = useAtlas(store);
+  const [prefs, updatePrefs] = useViewPreferences();
+  const levels = presetLevels[prefs.preset];
+  const atlas = useAtlas(store, prefs.showAllProjects && levels.includes("project"));
   const toast = useToast();
   const now = useNow();
   const colors = useMemo(() => sidebarColors(theme), [theme]);
   const hostPreferences = useSettings(preferences);
   const display = hostPreferences.status === "ready" ? hostPreferences.values.sidebar : DEFAULT_PREFERENCES.sidebar;
-  const [prefs, updatePrefs] = useViewPreferences();
   const [recentExpanded, setRecentExpanded] = useState(false);
   const [menu, setMenu] = useState<MenuState | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<(ProjectTarget & { projectName: string; hostLabel: string }) | null>(null);
   const menuButton = useRef<View>(null);
   const order = useFrozenOrder(atlas.items);
 
-  const levels = presetLevels[prefs.preset];
   const hidden = prefs.hidden;
   const multiHost = atlas.hosts.length > 1;
   const categories = useMemo(() => new Map(atlas.library.categories.map((category) => [category.id, category])), [atlas.library.categories]);
+  const treeOptions = useMemo(() => ({
+    emptyProjects: atlas.emptyProjects,
+    offlineHosts: atlas.hosts.filter((host) => !host.online).map((host) => host.id),
+    groupOrder: {
+      host: atlas.hosts.map((host) => host.id),
+      category: [...categories.keys(), UNCATEGORIZED],
+    },
+  }), [atlas.emptyProjects, atlas.hosts, categories]);
 
   const sections = useMemo(
     () =>
@@ -221,25 +231,14 @@ export function Sidebar({
         items: order.items,
         hidden,
         levels,
+        treeOptions,
         now,
         recent: { window: display.recentWindow, limit: recentExpanded ? Number.POSITIVE_INFINITY : display.recentLimit },
       }),
-    [order.items, hidden, levels, now, display.recentWindow, display.recentLimit, recentExpanded],
+    [order.items, hidden, levels, treeOptions, now, display.recentWindow, display.recentLimit, recentExpanded],
   );
 
-  const narrowed = hidden.categories.length + hidden.projects.length > 0;
-  const tree = useMemo(() => {
-    // 离线机器列不出工作区；照样显示，免得被当成已经没了。
-    if (levels[0] !== "host" || narrowed) return sections.tree;
-    const nodes = [...sections.tree];
-    for (const host of atlas.hosts) {
-      if (host.online || hidden.hosts.includes(host.id)) continue;
-      // 刚断线时工作区分组可能还在，等它消失后再补占位行。
-      if (nodes.some((node) => node.kind === "group" && node.value === host.id)) continue;
-      nodes.push({ kind: "group", level: "host", value: host.id, id: `/host:${host.id}`, scope: { host: host.id }, depth: 0, time: 0, count: 0, status: null, children: [] });
-    }
-    return nodes;
-  }, [sections.tree, levels, narrowed, atlas.hosts, hidden.hosts]);
+  const tree = sections.tree;
 
   const collapsed = useMemo(() => new Set(prefs.collapsed), [prefs.collapsed]);
   // 展开了「显示全部」的分组；只在本次会话里记住。
@@ -293,15 +292,27 @@ export function Sidebar({
   );
   const onWorkspaceMenu = useCallback((item: Item, anchor: Rect) => setMenu({ kind: "workspace", item, anchor }), []);
   const onGroupMenu = useCallback(
-    (node: GroupNode, anchor: Rect) => setMenu({ kind: "group", node, title: atlas.projects.get(node.value)?.name ?? node.value, anchor }),
-    [atlas.projects],
+    (node: GroupNode, anchor: Rect, createOnly = false) => setMenu({ kind: "group", id: node.id, anchor, createOnly }),
+    [],
   );
+  const onAddWorkspace = useCallback((target: ProjectTarget) => {
+    const ref = atlas.projectRefs.get(`${target.hostId}:${target.projectId}`);
+    if (ref) navigation.openProject(ref);
+    else toast.show(t("sidebar.syncing"));
+  }, [atlas.projectRefs, navigation, t, toast]);
   const openTopMenu = () => measureAnchor(menuButton.current, (anchor) => setMenu({ kind: "top", anchor }));
   const closeMenu = useCallback(() => setMenu(null), []);
+  const closeDeleteDialog = useCallback(() => setDeleteTarget(null), []);
 
   const activeKey = active.workspace ? `${active.workspace.hostId}:${active.workspace.id}` : null;
   const activeGroups = useMemo(() => groupsHolding(tree, activeKey), [tree, activeKey]);
-  const menuKey = menu?.kind === "workspace" ? menu.item.key : menu?.kind === "group" ? menu.node.id : null;
+  const menuKey = menu?.kind === "workspace" ? menu.item.key : menu?.kind === "group" ? menu.id : null;
+
+  const menuGroup = menu?.kind === "group" ? rows.find((row): row is GroupNode => row.kind === "group" && row.id === menu.id) : undefined;
+
+  useEffect(() => {
+    if (menu?.kind === "group" && !menuGroup) setMenu(null);
+  }, [menu, menuGroup]);
 
   const workspaceRow = (item: Item, depth: number, showHost: boolean, showProject: boolean, key = item.key) => (
     <WorkspaceRow
@@ -352,6 +363,7 @@ export function Sidebar({
         statusIcons={display.statusIcons}
         onToggle={toggleGroup}
         onMenu={row.level === "project" ? onGroupMenu : undefined}
+        onAdd={row.level === "project" && row.scope.host ? onAddWorkspace : undefined}
       />
     ) : (
       workspaceRow(row.item, row.depth, treeShowsHost, treeShowsProject)
@@ -483,8 +495,11 @@ export function Sidebar({
           onOpen={open}
         />
       ) : null}
-      {menu?.kind === "group" ? (
-        <GroupMenu key={menu.node.id} {...menuBase} anchor={menu.anchor} node={menu.node} title={menu.title} openProject={navigation.openProject} />
+      {menu?.kind === "group" && menuGroup ? (
+        <GroupMenu key={menuGroup.id} {...menuBase} anchor={menu.anchor} node={menuGroup} createOnly={menu.createOnly} onCreate={onAddWorkspace} onDeleteCommandCopied={setDeleteTarget} />
+      ) : null}
+      {deleteTarget ? (
+        <ProjectDeleteDialog theme={theme} colors={colors} target={deleteTarget} items={atlas.items} openTerminal={navigation.openTerminal} onClose={closeDeleteDialog} />
       ) : null}
     </View>
   );
